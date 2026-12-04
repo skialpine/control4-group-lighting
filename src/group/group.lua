@@ -331,6 +331,10 @@ local function reported(member, before)
     return
   end
   local now = showing(member)
+  -- Duplicate reports must not postpone evaluating a real change from another member.
+  if now == before and not availabilityChanged then
+    return
+  end
   feedbackChanged = feedbackChanged or now ~= before
   -- A report while the lights settle is the group's own command taking effect, but for the light the others are
   -- following: it may still be moving.
