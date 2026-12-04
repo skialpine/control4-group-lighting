@@ -39,6 +39,8 @@ local DEFAULT_MAX_KELVIN = 6500
 
 --- Reports from the lights within this of each other are read together.
 local FEEDBACK_DEBOUNCE_MS = 250
+--- Observe late native reports for this long after the commanded Off should have settled.
+local OFF_RECOVERY_WINDOW_MS = 3000
 local CONTROL_LOG_SIZE = 50
 
 --- @class GroupSettings
@@ -72,6 +74,7 @@ local settings = {
 --- @field groupJoined boolean|nil A protocol join was sent for this connection.
 --- @field groupProtocol boolean|nil Its join was answered with LIGHT_GROUP_STATE.
 --- @field online boolean|nil Connection state reported by a native member.
+--- @field offRecovery { settledAt: number, expiresAt: number, retryScheduled: boolean? }|nil
 
 --- @type Member[]
 local members = {}
@@ -105,6 +108,13 @@ local commandSequence = 0
 local active = true
 local displayed -- the shared engine's UI snapshot; independent of cached member feedback
 local recordFeedback
+
+local function clearOffRecovery(member)
+  if member.offRecovery and member.offRecovery.retryScheduled then
+    CancelTimer("GroupOffRecovery" .. member.id)
+  end
+  member.offRecovery = nil
+end
 
 ---------------------------------------------------------------------------
 -- Helpers
@@ -326,7 +336,8 @@ end
 --- A light reported a level or color.
 --- @param member Member
 --- @param before string What it showed before the report.
-local function reported(member, before)
+--- @param recoveringOff boolean|nil This is a native report within the group's Off recovery window.
+local function reported(member, before, recoveringOff)
   if not active then
     return
   end
@@ -338,7 +349,7 @@ local function reported(member, before)
   feedbackChanged = feedbackChanged or now ~= before
   -- A report while the lights settle is the group's own command taking effect, but for the light the others are
   -- following: it may still be moving.
-  if member.watched and now ~= before and (C4:GetTime() >= busyUntil or member == followed) then
+  if not recoveringOff and member.watched and now ~= before and (C4:GetTime() >= busyUntil or member == followed) then
     changedLights[member] = true
   end
   scheduleFeedback()
@@ -612,8 +623,13 @@ end
 
 local function dispatch(entry)
   local member, command, params = entry.member, entry.command, entry.params
+  if entry.offRetry and (member.offRecovery ~= entry.offRetry or member.online == false) then
+    record(member, command, {}, "superseded", entry.sequence)
+    return false
+  end
   local color = command == "SET_COLOR_TARGET" or (command == "LIGHT_GROUP_COMMAND" and params.X ~= nil)
   local level = command ~= "SET_COLOR_TARGET" and not (command == "LIGHT_GROUP_COMMAND" and params.KIND == "color")
+  local trackOff = command == "LIGHT_GROUP_COMMAND" and params.KIND == "off" and not entry.offRetry
   local priorLevel, priorColor = member.lastLevelCommand, member.lastColorCommand
   if color then
     member.lastColorCommand = entry.sequence
@@ -621,11 +637,18 @@ local function dispatch(entry)
   if level then
     member.lastLevelCommand = entry.sequence
   end
+  if trackOff then
+    local settledAt = C4:GetTime() + (tonumber(params.RATE) or 0) + settings.feedbackDelay
+    member.offRecovery = { settledAt = settledAt, expiresAt = settledAt + OFF_RECOVERY_WINDOW_MS }
+  end
   record(member, command, params, "send", entry.sequence)
   local target = command == "LIGHT_GROUP_COMMAND" and member.protocolId or member.id
   local ok, err = pcall(SendToDevice, target, command, params)
   if not ok then
     member.lastLevelCommand, member.lastColorCommand = priorLevel, priorColor
+    if trackOff then
+      clearOffRecovery(member)
+    end
     record(member, command, { ERROR = tostring(err) }, "failed", entry.sequence)
     log:error("Command #%d to %s [%d] failed: %s", entry.sequence, member.name, target, tostring(err))
     return false
@@ -648,17 +671,20 @@ local function drain()
   SetTimer("GroupQueue", settings.commandDelay, drain)
 end
 
-local function enqueue(member, command, params)
+local function enqueue(member, command, params, offRetry)
+  local native = command == "LIGHT_GROUP_COMMAND"
+  local kind = (command == "SET_COLOR_TARGET" or (native and params.KIND == "color")) and "color" or "level"
+  if kind == "level" and not offRetry then
+    clearOffRecovery(member)
+  end
   commandSequence = commandSequence + 1
-  local entry = { member = member, command = command, params = params, sequence = commandSequence }
+  local entry = { member = member, command = command, params = params, sequence = commandSequence, offRetry = offRetry }
   record(member, command, params, "requested", entry.sequence)
   if settings.commandDelay <= 0 then
     dispatch(entry)
     return
   end
   -- A newer command of the same kind replaces one still waiting for the same light.
-  local native = command == "LIGHT_GROUP_COMMAND"
-  local kind = (command == "SET_COLOR_TARGET" or (native and params.KIND == "color")) and "color" or "level"
   if native then
     -- Keep the latest queued level and color without losing an earlier combined color when only level changes.
     for i = #queue, 1, -1 do
@@ -691,6 +717,34 @@ local function enqueue(member, command, params)
   if not spacing then
     drain()
   end
+end
+
+--- A late nonzero report can be followed by the member's unconfirmed Off target.
+--- Keep that evidence long enough to reassert the original Off once.
+local function observeOffRecovery(member, level)
+  local recovery = member.offRecovery
+  if not recovery then
+    return false
+  end
+  local now = C4:GetTime()
+  if now > recovery.expiresAt then
+    return false
+  end
+  if level and level > 0 and now >= recovery.settledAt and not recovery.retryScheduled then
+    recovery.retryScheduled = true
+    SetTimer("GroupOffRecovery" .. member.id, FEEDBACK_DEBOUNCE_MS, function()
+      if not active or member.offRecovery ~= recovery or member.online == false then
+        return
+      end
+      enqueue(member, "LIGHT_GROUP_COMMAND", {
+        GROUP_ID = tostring(C4:GetDeviceID()),
+        KIND = "off",
+        LEVEL = "0",
+        RATE = "0",
+      }, recovery)
+    end)
+  end
+  return true
 end
 
 local function colorParams(member, color)
@@ -864,6 +918,7 @@ function Group.attach(instance)
         if not member.online then
           -- A lost member's report can have an empty level and color. Keep its last real state.
           changedLights[member] = nil
+          clearOffRecovery(member)
           if followed == member then
             followed = nil
           end
@@ -873,8 +928,10 @@ function Group.attach(instance)
           return
         end
         local before = showing(member)
+        local level
         if toboolean(Select(params, "ON")) then
-          readLevel(member, Select(params, "LEVEL"))
+          level = tofinite(Select(params, "LEVEL"))
+          readLevel(member, level)
         else
           member.level = 0
         end
@@ -886,11 +943,12 @@ function Group.attach(instance)
             Select(params, "KELVIN")
           )
         end
+        local recoveringOff = observeOffRecovery(member, level)
         if wasOnline == false then
           feedbackChanged = true
           scheduleFeedback()
         else
-          reported(member, before)
+          reported(member, before, recoveringOff)
         end
         return
       end
@@ -982,12 +1040,14 @@ function Group.setMembers(devices)
     now[#now + 1] = member
   end
   for _, member in pairs(kept) do
+    clearOffRecovery(member)
     leave(member)
     unwatch(member)
   end
   members = now
   -- Install the complete list before joins: a compatible member may answer synchronously.
   for _, member in ipairs(members) do
+    clearOffRecovery(member)
     if not member.groupJoined then
       -- Native commands belong to the protocol driver; feedback variables belong to the selected proxy.
       local ok, devices = pcall(C4.GetDevices, C4, { DeviceIds = tostring(member.id) })
@@ -1032,6 +1092,7 @@ function Group.stop()
   end
   queue, spacing, changedLights, followed = {}, false, {}, nil
   for _, member in ipairs(members) do
+    clearOffRecovery(member)
     unwatch(member)
   end
 end
