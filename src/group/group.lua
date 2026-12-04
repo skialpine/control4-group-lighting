@@ -16,6 +16,7 @@ local log = require("lib.logging")
 local Aggregate = require("group.aggregate")
 local Caps = require("lib.light.caps")
 local Range = require("lib.light.range")
+local Redact = require("lib.redact")
 
 local light -- attached by the driver after Light.new
 
@@ -74,7 +75,21 @@ local settings = {
 --- @field groupJoined boolean|nil A protocol join was sent for this connection.
 --- @field groupProtocol boolean|nil Its join was answered with LIGHT_GROUP_STATE.
 --- @field online boolean|nil Connection state reported by a native member.
---- @field offRecovery { settledAt: number, expiresAt: number, retryScheduled: boolean? }|nil
+--- @field offRecovery GroupOffRecovery|nil
+
+--- @class GroupOffRecovery
+--- @field sequence integer
+--- @field sentAt number
+--- @field rate number
+--- @field settledAt number
+--- @field expiresAt number
+--- @field firstOffMs number|nil
+--- @field retryScheduled boolean|nil
+--- @field retryFinished boolean|nil
+--- @field retrySequence integer|nil
+--- @field reportUntil number|nil
+--- @field lastReport number|nil
+--- @field reportCount integer
 
 --- @type Member[]
 local members = {}
@@ -109,9 +124,36 @@ local active = true
 local displayed -- the shared engine's UI snapshot; independent of cached member feedback
 local recordFeedback
 
-local function clearOffRecovery(member)
-  if member.offRecovery and member.offRecovery.retryScheduled then
+--- An anomaly goes straight to Director's log, independently of the temporary Log Mode.
+local function logOffRecovery(member, recovery, event)
+  pcall(
+    C4.ErrorLog,
+    C4,
+    string.format(
+      "[Light Group Off Recovery] group=%d member=%d original=%d elapsed_ms=%d %s",
+      C4:GetDeviceID(),
+      member.id,
+      recovery.sequence,
+      C4:GetTime() - recovery.sentAt,
+      event
+    )
+  )
+end
+
+local function finishOffRetry(member, recovery, outcome)
+  if not recovery.retryFinished then
+    recovery.retryFinished = true
+    logOffRecovery(member, recovery, outcome)
+  end
+end
+
+local function clearOffRecovery(member, reason)
+  local recovery = member.offRecovery
+  if recovery and recovery.retryScheduled then
     CancelTimer("GroupOffRecovery" .. member.id)
+    if not recovery.retrySequence then
+      finishOffRetry(member, recovery, "event=retry_skipped reason=" .. reason)
+    end
   end
   member.offRecovery = nil
 end
@@ -627,6 +669,7 @@ local function dispatch(entry)
     entry.offRetry
     and (member.offRecovery ~= entry.offRetry or member.online == false or C4:GetTime() > entry.offRetry.expiresAt)
   then
+    finishOffRetry(member, entry.offRetry, "event=retry_skipped reason=expired")
     record(member, command, {}, "superseded", entry.sequence)
     return false
   end
@@ -641,16 +684,42 @@ local function dispatch(entry)
     member.lastLevelCommand = entry.sequence
   end
   if trackOff then
-    local settledAt = C4:GetTime() + (tonumber(params.RATE) or 0) + settings.feedbackDelay
-    member.offRecovery = { settledAt = settledAt, expiresAt = settledAt + OFF_RECOVERY_WINDOW_MS }
+    local now, rate = C4:GetTime(), tonumber(params.RATE) or 0
+    local settledAt = now + rate + settings.feedbackDelay
+    member.offRecovery = {
+      sequence = entry.sequence,
+      sentAt = now,
+      rate = rate,
+      settledAt = settledAt,
+      expiresAt = settledAt + OFF_RECOVERY_WINDOW_MS,
+      reportCount = 0,
+    }
+  elseif entry.offRetry then
+    entry.offRetry.retrySequence = entry.sequence
+    entry.offRetry.reportUntil = C4:GetTime() + OFF_RECOVERY_WINDOW_MS
+    entry.offRetry.lastReport = nil
+    entry.offRetry.reportCount = 0
   end
   record(member, command, params, "send", entry.sequence)
   local target = command == "LIGHT_GROUP_COMMAND" and member.protocolId or member.id
   local ok, err = pcall(SendToDevice, target, command, params)
+  if entry.offRetry then
+    local outcome = ok and "retry_handed_off" or "retry_handoff_failed"
+    local detail = ""
+    if not ok then
+      local reason = Redact.text(tostring(err)):gsub("%c", " "):sub(1, 160)
+      detail = string.format(" error=%q", reason)
+    end
+    finishOffRetry(
+      member,
+      entry.offRetry,
+      string.format("event=%s retry=%d rate_ms=0%s", outcome, entry.sequence, detail)
+    )
+  end
   if not ok then
     member.lastLevelCommand, member.lastColorCommand = priorLevel, priorColor
     if trackOff then
-      clearOffRecovery(member)
+      clearOffRecovery(member, "initial_handoff_failed")
     end
     record(member, command, { ERROR = tostring(err) }, "failed", entry.sequence)
     log:error("Command #%d to %s [%d] failed: %s", entry.sequence, member.name, target, tostring(err))
@@ -678,7 +747,7 @@ local function enqueue(member, command, params, offRetry)
   local native = command == "LIGHT_GROUP_COMMAND"
   local kind = (command == "SET_COLOR_TARGET" or (native and params.KIND == "color")) and "color" or "level"
   if kind == "level" and not offRetry then
-    clearOffRecovery(member)
+    clearOffRecovery(member, "new_level_command")
   end
   commandSequence = commandSequence + 1
   local entry = { member = member, command = command, params = params, sequence = commandSequence, offRetry = offRetry }
@@ -730,11 +799,40 @@ local function observeOffRecovery(member, level)
     return false
   end
   local now = C4:GetTime()
+  if
+    recovery.retryScheduled
+    and level ~= nil
+    and level ~= recovery.lastReport
+    and recovery.reportCount < 4
+    and now <= (recovery.reportUntil or recovery.expiresAt)
+  then
+    recovery.lastReport = level
+    recovery.reportCount = recovery.reportCount + 1
+    logOffRecovery(
+      member,
+      recovery,
+      string.format("event=member_report level=%g retry=%s", level, recovery.retrySequence or "-")
+    )
+  end
   if now > recovery.expiresAt then
     return false
   end
+  if level == 0 and not recovery.firstOffMs then
+    recovery.firstOffMs = now - recovery.sentAt
+  end
   if level and level > 0 and now >= recovery.settledAt and not recovery.retryScheduled then
     recovery.retryScheduled = true
+    recovery.lastReport = level
+    logOffRecovery(
+      member,
+      recovery,
+      string.format(
+        "event=contradiction level=%g initial_rate_ms=%d first_off_report_ms=%s",
+        level,
+        recovery.rate,
+        recovery.firstOffMs or "-"
+      )
+    )
     SetTimer("GroupOffRecovery" .. member.id, FEEDBACK_DEBOUNCE_MS, function()
       if not active or member.offRecovery ~= recovery or member.online == false then
         return
@@ -921,7 +1019,7 @@ function Group.attach(instance)
         if not member.online then
           -- A lost member's report can have an empty level and color. Keep its last real state.
           changedLights[member] = nil
-          clearOffRecovery(member)
+          clearOffRecovery(member, "offline")
           if followed == member then
             followed = nil
           end
@@ -937,6 +1035,7 @@ function Group.attach(instance)
           readLevel(member, level)
         else
           member.level = 0
+          level = 0
         end
         local x, y = tonumber(Select(params, "X")), tonumber(Select(params, "Y"))
         if x and y then
@@ -1043,14 +1142,14 @@ function Group.setMembers(devices)
     now[#now + 1] = member
   end
   for _, member in pairs(kept) do
-    clearOffRecovery(member)
+    clearOffRecovery(member, "removed")
     leave(member)
     unwatch(member)
   end
   members = now
   -- Install the complete list before joins: a compatible member may answer synchronously.
   for _, member in ipairs(members) do
-    clearOffRecovery(member)
+    clearOffRecovery(member, "members_changed")
     if not member.groupJoined then
       -- Native commands belong to the protocol driver; feedback variables belong to the selected proxy.
       local ok, devices = pcall(C4.GetDevices, C4, { DeviceIds = tostring(member.id) })
@@ -1095,7 +1194,7 @@ function Group.stop()
   end
   queue, spacing, changedLights, followed = {}, false, {}, nil
   for _, member in ipairs(members) do
-    clearOffRecovery(member)
+    clearOffRecovery(member, "driver_stopped")
     unwatch(member)
   end
 end
