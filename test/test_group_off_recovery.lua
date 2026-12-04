@@ -65,7 +65,7 @@ local function replay(case)
         recoveryCount = recoveryCount + 1
         recovery = { target = id, rate = tonumber(params.RATE) }
         if case.handoffFails then
-          error("simulated corrective handoff failure")
+          error("simulated corrective handoff failure\ntoken=example-secret " .. string.rep("x", 200), 0)
         end
         if case.retryLost then
           return
@@ -126,6 +126,10 @@ local function replay(case)
         T.contains("Director records " .. event, lines, event)
       end
       T.contains("Director records the group, member and original command", lines, "group=7101 member=802 original=")
+      if case.handoffFails then
+        T.excludes("the Director log omits credentials from the error", lines, "example-secret")
+        T.excludes("the Director log limits the length of the error", lines, string.rep("x", 160))
+      end
       if case.retries and not case.retryLost and not case.handoffFails then
         T.truthy(
           "Director records the Off report after the retry",
@@ -182,7 +186,7 @@ replay({
   retries = true,
   handoffFails = true,
   level = 28,
-  directorEvents = { "event=retry_handoff_failed retry=" },
+  directorEvents = { "event=retry_handoff_failed retry=", 'error="simulated corrective handoff failure token=' },
 })
 replay({ name = "An offline member does not get a corrective Off", contradiction = true, offline = true, level = 28 })
 replay({ name = "A removed member does not get a corrective Off", contradiction = true, removed = true, level = 28 })

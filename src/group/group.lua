@@ -16,6 +16,7 @@ local log = require("lib.logging")
 local Aggregate = require("group.aggregate")
 local Caps = require("lib.light.caps")
 local Range = require("lib.light.range")
+local Redact = require("lib.redact")
 
 local light -- attached by the driver after Light.new
 
@@ -704,7 +705,16 @@ local function dispatch(entry)
   local ok, err = pcall(SendToDevice, target, command, params)
   if entry.offRetry then
     local outcome = ok and "retry_handed_off" or "retry_handoff_failed"
-    finishOffRetry(member, entry.offRetry, string.format("event=%s retry=%d rate_ms=0", outcome, entry.sequence))
+    local detail = ""
+    if not ok then
+      local reason = Redact.text(tostring(err)):gsub("%c", " "):sub(1, 160)
+      detail = string.format(" error=%q", reason)
+    end
+    finishOffRetry(
+      member,
+      entry.offRetry,
+      string.format("event=%s retry=%d rate_ms=0%s", outcome, entry.sequence, detail)
+    )
   end
   if not ok then
     member.lastLevelCommand, member.lastColorCommand = priorLevel, priorColor
