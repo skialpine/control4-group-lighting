@@ -1,8 +1,5 @@
 # Kept out of Makefile so `copier update` cannot clobber these.
 
-# The release workflow publishes the open-source distribution.
-DISTRIBUTIONS := oss
-
 # Preserve CI/command-line overrides; otherwise use the committed release revision.
 ifeq ($(filter environment command,$(origin DRIVER_VERSION)),)
 DRIVER_VERSION := $(shell python3 tools/release_version.py current)

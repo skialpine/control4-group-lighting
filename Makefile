@@ -2,7 +2,7 @@
 # Run `make help` for available targets.
 
 PROJECT_NAME  := control4-group-lighting
-DISTRIBUTIONS := drivercentral oss
+DISTRIBUTIONS := oss
 README_DRIVER := light_group
 # A new repo has no driver until its first lands, and builds and verifies nothing.
 DRIVERS       := $(wildcard drivers/*/driver.xml)
@@ -104,13 +104,13 @@ fmt-py: $(VENV_STAMP)
 
 # docs.py fmt is mdformat, keeping a GitHub alert's marker on its own line.
 fmt-md: $(VENV_STAMP)
-	@files=""; for g in ./drivers/*/www/documentation/*.md documentation/*.md *.md resources/drivercentral/description.md; do \
+	@files=""; for g in ./drivers/*/www/documentation/*.md documentation/*.md *.md; do \
 		[ -e "$$g" ] && files="$$files $$g"; \
 	done; \
 	[ -z "$$files" ] || $(VENV_PY) tools/docs.py fmt --wrap 80 $$files
 
 # Lossy but not visibly: run it after adding or exporting PNGs. resources/ is the
-# template's images and the DriverCentral listing art, which ships in no .c4z.
+# icon template and its art, which ships in no .c4z.
 # A second run changes nothing: pngquant skips a palette PNG (IHDR color type 3),
 # which is what it writes, oxipng keeps the color type (--nc), and oxipng runs
 # first so pngquant's size comparison can't come out differently next time.
@@ -144,7 +144,7 @@ check-py: $(VENV_STAMP)
 	$(VENV_BLACK) --check tools/*.py
 
 check-md: $(VENV_STAMP)
-	@files=""; for g in ./drivers/*/www/documentation/*.md documentation/*.md *.md resources/drivercentral/description.md; do \
+	@files=""; for g in ./drivers/*/www/documentation/*.md documentation/*.md *.md; do \
 		[ -e "$$g" ] && files="$$files $$g"; \
 	done; \
 	[ -z "$$files" ] || $(VENV_PY) tools/docs.py fmt --check --wrap 80 $$files
@@ -231,10 +231,10 @@ update-xml-modified: $(VENV_STAMP)
 
 # ─── Docs ─────────────────────────────────────────────────────────────────────
 
-.PHONY: docs docs-html docs-pdf docs-readme docs-drivercentral
-docs: docs-readme docs-html docs-pdf docs-drivercentral ## Generate all documentation
+.PHONY: docs docs-html docs-pdf docs-readme
+docs: docs-readme docs-html docs-pdf ## Generate all documentation
 
-# The README is committed, so it comes from the OSS docs, which never carry the support contacts.
+# The README is committed, from the OSS docs.
 
 docs-readme: preprocess $(VENV_STAMP)
 	rm -rf ./images
@@ -242,35 +242,6 @@ docs-readme: preprocess $(VENV_STAMP)
 	$(VENV_PY) tools/docs.py readme \
 		build/oss/drivers/$(README_DRIVER)/www/documentation/index.md README.md
 
-
-# What a DriverCentral upload needs beyond the zip and the PDFs: the listing's
-# description, Revisions tab and images. It sits beside the zip integrators
-# download, not in it. An oss-only repo has no listing and writes nothing under
-# dist/drivercentral, so CI uploads no drivercentral artifact. Makefile.local is
-# included last, so the check is made in the recipe, which expands once every
-# makefile is read: a prerequisite list here would still see the default.
-docs-drivercentral: preprocess $(VENV_STAMP)
-	$(if $(filter drivercentral,$(DISTRIBUTIONS)),$(DOCS_DRIVERCENTRAL),@echo "No drivercentral in DISTRIBUTIONS: no DriverCentral listing")
-
-define DOCS_DRIVERCENTRAL
-	@rm -rf dist/drivercentral/listing && mkdir -p dist/drivercentral/listing
-	$(VENV_PY) tools/docs.py revisions \
-		build/drivercentral/drivers/$(README_DRIVER)/www/documentation/index.md \
-		dist/drivercentral/listing/revisions.html
-	@if [ -f resources/drivercentral/description.md ]; then \
-		$(VENV_PY) tools/docs.py description \
-			resources/drivercentral/description.md dist/drivercentral/listing/description.html; \
-	fi
-	@if grep -q FACTS-STRIP-URL resources/drivercentral/description.md 2>/dev/null; then \
-		echo "::warning file=resources/drivercentral/description.md::The facts strip isn't uploaded to DriverCentral yet, so description.html has no facts strip. Upload banners/facts-strip-1200x68.png through the description editor and put its URL in place of FACTS-STRIP-URL."; \
-	fi
-	@cd resources/drivercentral 2>/dev/null || exit 0; \
-	for f in product-card-300x300.png banners/*.png photos/*.png; do \
-		[ -f "$$f" ] || continue; \
-		mkdir -p "$(CURDIR)/dist/drivercentral/listing/$$(dirname "$$f")"; \
-		cp "$$f" "$(CURDIR)/dist/drivercentral/listing/$$f"; \
-	done
-endef
 
 docs-html: $(VENV_STAMP)
 	@for build in $(DISTRIBUTIONS); do \
@@ -304,7 +275,8 @@ docs-pdf: $(VENV_STAMP)
 # The packager writes the .c4z into the output dir passed here (c4z/); the
 # squished .lua goes to source/ via the squishy Output path (see gen-squishy.lua),
 # so both subfolders are created up front. preprocess.py writes
-# build/<build>/.encrypted for a DriverCentral build or one it substituted a secret into.
+# build/<build>/.encrypted for a build it substituted a secret into.
+# Each oss package carries LICENSE, which preprocess.py lists in its build copy of driver.c4zproj.
 package: $(VENV_STAMP) $(PACKAGER) ## Create .c4z driver packages
 	@for build in $(DISTRIBUTIONS); do \
 		mkdir -p "dist/$$build/c4z" "dist/$$build/source"; \
@@ -320,6 +292,7 @@ package: $(VENV_STAMP) $(PACKAGER) ## Create .c4z driver packages
 			echo "$$build: encrypted; removed the plain-text dist/$$build/source"; \
 		fi; \
 		$(VENV_PY) tools/package.py check-encrypted "$$build" || exit 1; \
+		$(VENV_PY) tools/package.py check-license "$$build" || exit 1; \
 	done
 
 .PHONY: zip
@@ -350,7 +323,7 @@ verify-pdfs: $(VENV_STAMP)
 		$(VENV_PY) tools/package.py check-pdfs "$$build" || exit 1; \
 	done
 
-# Only the OSS build: DriverCentral packages never go through the GitHub updater.
+# Only the OSS build: it is the one the GitHub updater installs.
 verify-size: $(VENV_STAMP)
 	@$(VENV_PY) tools/package.py check-size oss
 
@@ -391,24 +364,6 @@ test: ## Run the Lua test suite (test/test_*.lua) and the tools' tests (tools/te
 		echo "==> $$f"; \
 		python3 "$$f" || exit 1; \
 	done
-
-.PHONY: support-code
-support-code: ## Print today's Support Code, which opens a DriverCentral build's Lua window
-	@python3 tools/support_code.py
-
-.PHONY: dc-release
-dc-release: ## Download a release's DriverCentral upload into dist/release/<tag> (newest, or TAG=v...)
-	@tag="$(TAG)"; \
-	[ -n "$$tag" ] || tag=$$(gh release list --limit 1 --exclude-drafts --json tagName --jq '.[0].tagName // empty'); \
-	[ -n "$$tag" ] || { echo "Error: no release found; pass TAG=v<date>" >&2; exit 1; }; \
-	run=$$(gh run list --workflow build.yml --branch "$$tag" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty'); \
-	[ -n "$$run" ] || { echo "Error: $$tag has no successful Build run yet" >&2; exit 1; }; \
-	out="dist/release/$$tag"; rm -rf "$$out"; mkdir -p "$$out"; \
-	gh run download "$$run" --name drivercentral --dir "$$out" || { \
-		echo "Error: no drivercentral artifact in Build run $$run. If it expired, run the Build workflow on $$tag again from the Actions tab." >&2; exit 1; }; \
-	python3 tools/package.py check-encrypted drivercentral "$$out/c4z" || { echo "Error: don't upload $$out" >&2; exit 1; }; \
-	echo "$$tag, Build run $$run: the DriverCentral upload is in $$out"; \
-	ls "$$out"
 
 # ─── Icons ────────────────────────────────────────────────────────────────────
 

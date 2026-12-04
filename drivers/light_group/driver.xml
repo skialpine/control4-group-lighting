@@ -6,7 +6,7 @@
   <creator>skialpine</creator>
   <control>lua_gen</control>
   <driver>DriverWorks</driver>
-  <copyright>Copyright 2026 the control4-group-lighting contributors. Licensed under the GNU AGPL v3.</copyright>
+  <copyright>Copyright 2026 the control4-group-lighting contributors. Licensed under the GNU AGPL-3.0.</copyright>
   <created>11/10/2026 12:00:00 PM</created>
   <modified/>
   <minimum_os_version>3.3.2</minimum_os_version>
