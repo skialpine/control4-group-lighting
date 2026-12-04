@@ -623,7 +623,14 @@ end
 
 local function dispatch(entry)
   local member, command, params = entry.member, entry.command, entry.params
-  if entry.offRetry and (member.offRecovery ~= entry.offRetry or member.online == false) then
+  if
+    entry.offRetry
+    and (
+      member.offRecovery ~= entry.offRetry
+      or member.online == false
+      or C4:GetTime() > entry.offRetry.expiresAt + FEEDBACK_DEBOUNCE_MS
+    )
+  then
     record(member, command, {}, "superseded", entry.sequence)
     return false
   end

@@ -20,6 +20,9 @@ local function replay(case)
     scope.proxy:send("SET_LEVEL", { LEVEL = 28 })
     scope.proxy:send("SET_CLICK_RATE_DOWN", { RATE = 150 })
     p.clock.run(3000)
+    if case.spacing then
+      group.configure({ commandDelay = case.spacing })
+    end
 
     local start = p.clock.now()
     local originalSend = p.send
@@ -68,8 +71,11 @@ local function replay(case)
       p.clock.run(ms - elapsed)
     end
     scope.proxy:link(302, "DO_CLICK")
+    if case.spacing then
+      tick(case.spacing)
+    end
     assert(originalOff)
-    tick(8)
+    tick((case.spacing or 0) + 8)
     fixtureReport(0)
     if not case.contradiction then
       originalOff()
@@ -94,7 +100,7 @@ local function replay(case)
     if case.repeatedContradiction then
       fixtureReport(28)
     end
-    tick((case.lateAt or 2183) + 617)
+    tick(case.finishAt or (case.lateAt or 2183) + 617)
     T.eq("corrective sends are bounded to one", recoveryCount, case.retries and 1 or 0)
     T.eq(
       "recovery sent an immediate Off to the suspect fixture, if eligible",
@@ -136,6 +142,13 @@ replay({
   name = "A report after the recovery window does not send a retry",
   contradiction = true,
   lateAt = 4000,
+  level = 28,
+})
+replay({
+  name = "A corrective Off that expires in the command queue is discarded",
+  contradiction = true,
+  spacing = 1000,
+  finishAt = 5500,
   level = 28,
 })
 T.finish()
