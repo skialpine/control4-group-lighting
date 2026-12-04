@@ -32,6 +32,14 @@ without building Advanced Lighting Scenes for every level.
 The driver is open source under the GNU AGPL v3. It is not affiliated with or
 endorsed by Control4, Snap One, or the maker of any other light group driver.
 
+<!-- #ifdef OSS -->
+
+If Light Group helps you, you can support the project.
+
+[![Buy me a coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=Jeff.Heller&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/jeff.heller)
+
+<!-- #endif -->
+
 # <span style="color:#109EFF">Index</span>
 
 <div style="font-size: small">
@@ -60,6 +68,9 @@ endorsed by Control4, Snap One, or the maker of any other light group driver.
 - Lights that use the Light V2 proxy. The original Light (v1) proxy is not
   supported.
 
+Group brightness and color temperature were tested on a Control4 CORE 5 running
+Control4 OS 4.3.
+
 # <span style="color:#109EFF">Features</span>
 
 - Groups any Light V2 lights into one light: dimmers, switches, tunable white
@@ -82,7 +93,7 @@ endorsed by Control4, Snap One, or the maker of any other light group driver.
 - Can limit a group to less than its lights can do, such as on/off only
 - Optional delay between commands for lighting systems that drop commands sent
   together
-- A log of the last 50 commands sent, for troubleshooting
+- A log of the last 50 control and feedback entries for troubleshooting
 
 # <span style="color:#109EFF">Installer Setup</span>
 
@@ -92,8 +103,10 @@ endorsed by Control4, Snap One, or the maker of any other light group driver.
    [releases](https://github.com/skialpine/control4-group-lighting/releases).
 1. In Composer Pro, choose **Driver > Add or Update Driver or Agent** and select
    the file.
-1. In **System Design**, search the **Items** pane for "Light Group" and add it
-   to a room. Add one for each group.
+1. For a new group, find **Light Group** by **SkiAlpine Labs** in the **Items**
+   pane under **System Design** and add it to a room. Add one driver for each
+   group. Updating the driver file updates the Light Groups already in the
+   project.
 
 ## Driver Setup
 
@@ -126,8 +139,9 @@ set a group up. It has four views:
 - **Scenes**: the scene cycle. Lists the Advanced Lighting Scenes that use the
   group's lights, with a checkbox to keep each in the cycle, buttons to order
   them, and Next, Previous and Restart.
-- **Settings**: the driver's properties, the same as on the **Properties** tab.
-  A change made on either shows on both.
+- **Settings** shows the driver’s editable settings and read-only status in a
+  shared properties card. Changes here also appear in Composer’s **Properties**
+  tab. Choose group members and the tracked light in the **Lights** view.
 
 ## Driver Properties
 
@@ -143,14 +157,15 @@ Displays the DriverCentral cloud license status.
 
 #### Automatic Updates \[ Off | **_On_** \]
 
-Turns automatic driver updates on or off. Changing it on one Light Group changes
-it on all of them.
+Turns automatic driver updates on or off for every Light Group in the project.
 
 <!-- #ifndef DRIVERCENTRAL -->
 
 #### Update Channel \[ **_Production_** | Prerelease \]
 
-Which releases an update takes. Prerelease includes builds still in testing.
+**Production** checks for stable releases. **Prerelease** also includes builds
+still in testing. Changing the channel applies to all Light Groups in the
+project.
 
 <!-- #endif -->
 
@@ -158,10 +173,10 @@ Which releases an update takes. Prerelease includes builds still in testing.
 
 #### Driver Status (read-only)
 
-`No lights selected` until lights are added, then `Waiting for light feedback`
-until a light reports. The group shows `Online` when it has feedback, an offline
-count when some members report a loss, or `Offline` when all members report a
-loss.
+`No lights selected` means the group is empty. `Waiting for light feedback`
+means the group has yet to receive a level. The group shows `Online` once
+feedback arrives, an offline count when some compatible members report a lost
+connection, or `Offline` when all members report a loss.
 
 #### Driver Version (read-only)
 
@@ -242,8 +257,9 @@ ramp before they are read. Raise it if the group's level jumps after a command.
 
 #### Color Temperature Range \[ **_Automatic_** | Manual \]
 
-`Automatic` spans every light in the group that has color temperature. `Manual`
-shows the two properties below.
+`Automatic` uses the combined range of the group’s tunable-white members.
+`Manual` uses the limits you enter below. The Settings view shows both limits in
+either mode. Composer’s **Properties** tab shows them in `Manual` mode.
 
 #### Minimum Color Temperature (K), Maximum Color Temperature (K)
 
@@ -307,7 +323,9 @@ What holding the cycle's button does.
 
 #### Update Drivers
 
-Checks for a newer release and installs it.
+Fetches and installs the latest release allowed by **Update Channel**, even when
+the installed version already matches. Automatic checks run every 30 minutes and
+install only a newer version.
 
 <!-- #endif -->
 
@@ -317,7 +335,8 @@ Prints each light in the group to the Lua tab: what it can do and what it shows.
 
 #### Display Control Log
 
-Prints the last 50 commands the group sent to its lights.
+Prints up to 50 recent control and feedback entries, followed by the light
+engine’s diagnostic state.
 
 #### Sync Lights
 
@@ -325,10 +344,10 @@ Sends every light the group's level and color again.
 
 #### Test Light Commands
 
-Tries each way of setting a color temperature on the group's first light, a few
-seconds apart, and prints what the light showed after each. The light turns on
-and off while it runs. Use it when a light does not follow the group, and
-include the output in a support request.
+Sends brightness and color-temperature test commands to the group’s first light
+and prints the feedback after each command. The last command sets that light to
+0% brightness. Include the output in a support request if the light doesn’t
+respond as expected.
 
 ## Connections
 
@@ -358,10 +377,9 @@ marked in the list; set **Scenes In Cycle** to `Only These Lights` to leave them
 out.
 
 > [!IMPORTANT]
-> A driver cannot ask the controller for its scenes; the **Settings** tab can.
-> After adding, renaming or changing the lights of a scene in Composer, open the
-> **Scenes** view, or click **Read scenes again** there, for the cycle to take
-> it up.
+> The driver’s **Settings** tab fetches the scene list when it connects to the
+> controller. After adding, renaming, or editing a scene, use **Read scenes
+> again** in the **Scenes** view.
 
 Control4 does not tell a driver which scene is active, so the cycle compares the
 group's lights with where each scene leaves them, a couple of seconds after they
@@ -414,8 +432,6 @@ turn on for it. The lights get it when the group next turns on.
 
 # <span style="color:#109EFF">Known Limitations</span>
 
-- The driver has been tested against a simulated controller only. Please report
-  what you see on real systems.
 - A light's abilities are read from what its driver reports to its Light V2
   proxy. For a light that reports nothing, the group assumes a dimmer; set
   **Light Type** to offer more.
