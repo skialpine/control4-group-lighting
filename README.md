@@ -421,7 +421,7 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 - Removed
 -->
 
-## Unreleased
+## v2026120401 - 2026-12-04
 
 ### Changed
 
