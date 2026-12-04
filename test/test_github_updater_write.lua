@@ -42,11 +42,11 @@ http.get = function(_, _, _, options)
 end
 
 local root = ShimFiles("C4Z_ROOT")
+root[RUNNING] = INSTALLED
 local realFileWrite = C4.FileWrite
 
 --- Run updateAll over the installed drivers and report what it did.
 local function update(filenames)
-  root[RUNNING] = INSTALLED
   local tcp = F.captureTcpClient()
   local result = {}
   updater:updateAll("finitelabs/example", filenames, false, false):next(function(updated)
@@ -71,9 +71,20 @@ T.truthy(
   tonumber(Select(downloadOptions, "maxBytes") or 0) >= 16 * 1024 * 1024
 )
 
-T.section("a failed write is put back and not sent")
+T.section("persistent write failure leaves the installed archive intact")
+root[RUNNING] = INSTALLED
+C4.FileWrite = function()
+  return -1
+end
+result = update({ RUNNING })
+T.truthy("updateAll rejects", result.err)
+T.eq("nothing is sent to Director", result.sent, 0)
+T.eq("the installed file is intact", root[RUNNING], INSTALLED)
+T.eq("the failed staging file is removed", root[RUNNING .. ".pending"], nil)
+
+T.section("a failed backup stops the update before replacing the installed archive")
 C4.FileWrite = function(self, fh, count, data)
-  if data == RELEASE then
+  if data == INSTALLED then
     return -1
   end
   return realFileWrite(self, fh, count, data)
@@ -81,19 +92,60 @@ end
 result = update({ RUNNING })
 T.truthy("updateAll rejects", result.err)
 T.eq("nothing is sent to Director", result.sent, 0)
-T.eq("the installed file is put back", root[RUNNING], INSTALLED)
+T.eq("the installed file is intact", root[RUNNING], INSTALLED)
+T.eq("the failed backup is removed", root[RUNNING .. ".previous"], nil)
 
-T.section("a short write is put back and not sent")
+T.section("a short write to the installed archive is rolled back")
+local releaseWrites = 0
 C4.FileWrite = function(self, fh, count, data)
-  return realFileWrite(self, fh, data == RELEASE and 3 or count, data)
+  if data == RELEASE then
+    releaseWrites = releaseWrites + 1
+    if releaseWrites == 2 then
+      return realFileWrite(self, fh, 3, data)
+    end
+  end
+  return realFileWrite(self, fh, count, data)
 end
 result = update({ RUNNING })
 T.truthy("updateAll rejects", result.err)
 T.eq("nothing is sent to Director", result.sent, 0)
 T.eq("the installed file is put back", root[RUNNING], INSTALLED)
+T.eq("the backup is removed after verified rollback", root[RUNNING .. ".previous"], nil)
+
+T.section("a failed rollback keeps the backup available for retry")
+local writes = 0
+C4.FileWrite = function(self, fh, count, data)
+  writes = writes + 1
+  if writes >= 3 then
+    error("controller cannot write to the installed path")
+  end
+  return realFileWrite(self, fh, count, data)
+end
+result = update({ RUNNING })
+local retained = "could not restore " .. RUNNING .. "; the previous package is saved as " .. RUNNING .. ".previous"
+T.eq("the refusal identifies the retained file", result.err, retained)
+T.eq("nothing is sent to Director", result.sent, 0)
+T.eq("the previous archive is still recoverable", root[RUNNING .. ".previous"], INSTALLED)
+
+writes = 0
+C4.FileWrite = function(self, fh, count, data)
+  writes = writes + 1
+  if writes >= 2 then
+    return -1
+  end
+  return realFileWrite(self, fh, count, data)
+end
+result = update({ RUNNING })
+T.eq("a further failure still names the verified backup", result.err, retained)
+T.eq("the retry keeps the original backup", root[RUNNING .. ".previous"], INSTALLED)
 C4.FileWrite = realFileWrite
+result = update({ RUNNING })
+T.eq("a healthy retry installs the release", root[RUNNING], RELEASE)
+T.eq("the backup is removed after verified replacement", root[RUNNING .. ".previous"], nil)
+T.eq("it is sent to Director", result.sent, 1)
 
 T.section("a failed download writes nothing")
+root[RUNNING] = INSTALLED
 local COMPANION = "example_companion.c4z"
 updater.getLatestRelease = function()
   return deferred.new():resolve({

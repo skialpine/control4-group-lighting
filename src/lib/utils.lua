@@ -129,19 +129,54 @@ function GetDriverVersion(filename)
   return Select(ParseXml(FileRead("driver.xml")) or {}, "devicedata", "version") or nil
 end
 
---- Replaces a file in the current FileSetDir folder, and puts its old contents back when the write doesn't take.
+--- FileWrite returns nothing. A short write or an SDK exception must both fail verification.
+local function writeAndVerify(filename, contents)
+  local ok, verified = pcall(function()
+    FileWrite(filename, contents, true)
+    return FileRead(filename) == contents
+  end)
+  return ok and verified
+end
+
+--- Replaces a package in the current FileSetDir folder. Keep a verified copy of
+--- the installed package on disk while FileWrite deletes and recreates it.
 --- @param filename string
 --- @param contents string
 --- @return boolean written Whether the file now holds `contents`.
 local function replaceFile(filename, contents)
-  local previous = C4:FileExists(filename) and FileRead(filename) or nil
-  FileWrite(filename, contents, true)
-  -- The vendored FileWrite returns nothing, so only reading the file back shows a failed write.
-  if FileRead(filename) == contents then
+  local pending = filename .. ".pending"
+  local staged = writeAndVerify(pending, contents)
+  C4:FileDelete(pending)
+  if not staged then
+    return false
+  end
+
+  local backup = filename .. ".previous"
+  -- A retry must keep the backup from before the failed replacement.
+  local source = C4:FileExists(backup) and backup or filename
+  local previous
+  if C4:FileExists(source) then
+    previous = FileRead(source)
+    if type(previous) ~= "string" or previous == "" then
+      error(string.format("could not read %s before replacing %s", source, filename), 0)
+    end
+    if source ~= backup and not writeAndVerify(backup, previous) then
+      C4:FileDelete(backup)
+      return false
+    end
+  end
+
+  if writeAndVerify(filename, contents) then
+    if previous then
+      C4:FileDelete(backup)
+    end
     return true
   end
-  if previous ~= nil then
-    FileWrite(filename, previous, true)
+  if previous then
+    if not writeAndVerify(filename, previous) then
+      error(string.format("could not restore %s; the previous package is saved as %s", filename, backup), 0)
+    end
+    C4:FileDelete(backup)
   else
     C4:FileDelete(filename)
   end
@@ -230,8 +265,9 @@ end
 --- Installs drivers the same way an update in Composer does. Each package is written to the controller's driver store,
 --- then Director is asked (on port 5020) to update the project's devices that use each file. A package with no body is
 --- the copy this driver carries in its own package. It is installed only when the store doesn't have it, or when the
---- project's devices run an older version than this driver. If a write fails, the file keeps its old contents and
---- nothing is sent to Director. Director is asked about one file at a time, because it drops requests still queued on a
+--- project's devices run an older version than this driver. If a replacement fails, the old package is restored or
+--- kept under its .previous filename. Nothing is sent to Director if a write fails. Director is asked about one file
+--- at a time, because it drops requests still queued on a
 --- closed socket. This driver's own file goes last, because updating it reloads this driver. Leaves the current folder
 --- set to the driver store, as GetDriverVersion does.
 --- @param packages DriverPackage[]

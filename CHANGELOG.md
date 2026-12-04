@@ -31,6 +31,12 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 - Use the template's properties card in the Composer Settings view and its
   message helper for group snapshots.
 
+### Fixed
+
+- Verify updater writes before replacing an installed driver package. Restore
+  the previous package on failure, or keep a verified backup if restoration also
+  fails.
+
 ## v2026112101-beta.1 - 2026-11-21
 
 ### Changed

@@ -15,6 +15,8 @@ fresh Copier render, then copied into this driver's template-owned files:
 - `src/lib/light/proxy.lua` and `types.lua`: complete display state callbacks
   and keypad notifications for late colors.
 - `src/lib/ui/page.js`: public authenticated JSON requests.
+- `src/lib/utils.lua` and `test/test_github_updater_write.lua`: verify updater
+  writes and retain the installed package through a failed rollback.
 - `test/light_rig.lua`, `light_proxy_fake.lua`, and `light_conformance.lua`:
   optional reload checks, Director target readback, and conformance coverage
   for late keypad colors and brightness preset fades.

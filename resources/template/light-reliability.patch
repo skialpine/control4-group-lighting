@@ -408,6 +408,84 @@ index 0065080..189a0fb 100644
      sendCommand: sendCommand,
      call: call,
      follow: follow,
+diff --git a/template/src/lib/utils.lua b/template/src/lib/utils.lua
+index 585889c..1aeca44 100644
+--- a/template/src/lib/utils.lua
++++ b/template/src/lib/utils.lua
+@@ -129,19 +129,54 @@ function GetDriverVersion(filename)
+   return Select(ParseXml(FileRead("driver.xml")) or {}, "devicedata", "version") or nil
+ end
+
+---- Replaces a file in the current FileSetDir folder, and puts its old contents back when the write doesn't take.
++--- FileWrite returns nothing. A short write or an SDK exception must both fail verification.
++local function writeAndVerify(filename, contents)
++  local ok, verified = pcall(function()
++    FileWrite(filename, contents, true)
++    return FileRead(filename) == contents
++  end)
++  return ok and verified
++end
++
++--- Replaces a package in the current FileSetDir folder. Keep a verified copy of
++--- the installed package on disk while FileWrite deletes and recreates it.
+ --- @param filename string
+ --- @param contents string
+ --- @return boolean written Whether the file now holds `contents`.
+ local function replaceFile(filename, contents)
+-  local previous = C4:FileExists(filename) and FileRead(filename) or nil
+-  FileWrite(filename, contents, true)
+-  -- The vendored FileWrite returns nothing, so only reading the file back shows a failed write.
+-  if FileRead(filename) == contents then
++  local pending = filename .. ".pending"
++  local staged = writeAndVerify(pending, contents)
++  C4:FileDelete(pending)
++  if not staged then
++    return false
++  end
++
++  local backup = filename .. ".previous"
++  -- A retry must keep the backup from before the failed replacement.
++  local source = C4:FileExists(backup) and backup or filename
++  local previous
++  if C4:FileExists(source) then
++    previous = FileRead(source)
++    if type(previous) ~= "string" or previous == "" then
++      error(string.format("could not read %s before replacing %s", source, filename), 0)
++    end
++    if source ~= backup and not writeAndVerify(backup, previous) then
++      C4:FileDelete(backup)
++      return false
++    end
++  end
++
++  if writeAndVerify(filename, contents) then
++    if previous then
++      C4:FileDelete(backup)
++    end
+     return true
+   end
+-  if previous ~= nil then
+-    FileWrite(filename, previous, true)
++  if previous then
++    if not writeAndVerify(filename, previous) then
++      error(string.format("could not restore %s; the previous package is saved as %s", filename, backup), 0)
++    end
++    C4:FileDelete(backup)
+   else
+     C4:FileDelete(filename)
+   end
+@@ -230,8 +265,9 @@ end
+ --- Installs drivers the same way an update in Composer does. Each package is written to the controller's driver store,
+ --- then Director is asked (on port 5020) to update the project's devices that use each file. A package with no body is
+ --- the copy this driver carries in its own package. It is installed only when the store doesn't have it, or when the
+---- project's devices run an older version than this driver. If a write fails, the file keeps its old contents and
+---- nothing is sent to Director. Director is asked about one file at a time, because it drops requests still queued on a
++--- project's devices run an older version than this driver. If a replacement fails, the old package is restored or
++--- kept under its .previous filename. Nothing is sent to Director if a write fails. Director is asked about one file
++--- at a time, because it drops requests still queued on a
+ --- closed socket. This driver's own file goes last, because updating it reloads this driver. Leaves the current folder
+ --- set to the driver store, as GetDriverVersion does.
+ --- @param packages DriverPackage[]
 diff --git a/template/test/light_conformance.lua b/template/test/light_conformance.lua
 index 0d81117..1bea509 100644
 --- a/template/test/light_conformance.lua
@@ -624,6 +702,110 @@ index 086e5c5..6163ff5 100644
  --- @field rest fun(h: LightRigHarness)|nil Sends the proxy command after which the adapter returns a
  ---   LightRest; nil when it never does.
 
+diff --git a/template/test/test_github_updater_write.lua b/template/test/test_github_updater_write.lua
+index 806cabc..07bfb7b 100644
+--- a/template/test/test_github_updater_write.lua
++++ b/template/test/test_github_updater_write.lua
+@@ -42,11 +42,11 @@ http.get = function(_, _, _, options)
+ end
+
+ local root = ShimFiles("C4Z_ROOT")
++root[RUNNING] = INSTALLED
+ local realFileWrite = C4.FileWrite
+
+ --- Run updateAll over the installed drivers and report what it did.
+ local function update(filenames)
+-  root[RUNNING] = INSTALLED
+   local tcp = F.captureTcpClient()
+   local result = {}
+   updater:updateAll("finitelabs/example", filenames, false, false):next(function(updated)
+@@ -71,9 +71,20 @@ T.truthy(
+   tonumber(Select(downloadOptions, "maxBytes") or 0) >= 16 * 1024 * 1024
+ )
+
+-T.section("a failed write is put back and not sent")
++T.section("persistent write failure leaves the installed archive intact")
++root[RUNNING] = INSTALLED
++C4.FileWrite = function()
++  return -1
++end
++result = update({ RUNNING })
++T.truthy("updateAll rejects", result.err)
++T.eq("nothing is sent to Director", result.sent, 0)
++T.eq("the installed file is intact", root[RUNNING], INSTALLED)
++T.eq("the failed staging file is removed", root[RUNNING .. ".pending"], nil)
++
++T.section("a failed backup stops the update before replacing the installed archive")
+ C4.FileWrite = function(self, fh, count, data)
+-  if data == RELEASE then
++  if data == INSTALLED then
+     return -1
+   end
+   return realFileWrite(self, fh, count, data)
+@@ -81,19 +92,60 @@ end
+ result = update({ RUNNING })
+ T.truthy("updateAll rejects", result.err)
+ T.eq("nothing is sent to Director", result.sent, 0)
+-T.eq("the installed file is put back", root[RUNNING], INSTALLED)
++T.eq("the installed file is intact", root[RUNNING], INSTALLED)
++T.eq("the failed backup is removed", root[RUNNING .. ".previous"], nil)
+
+-T.section("a short write is put back and not sent")
++T.section("a short write to the installed archive is rolled back")
++local releaseWrites = 0
+ C4.FileWrite = function(self, fh, count, data)
+-  return realFileWrite(self, fh, data == RELEASE and 3 or count, data)
++  if data == RELEASE then
++    releaseWrites = releaseWrites + 1
++    if releaseWrites == 2 then
++      return realFileWrite(self, fh, 3, data)
++    end
++  end
++  return realFileWrite(self, fh, count, data)
+ end
+ result = update({ RUNNING })
+ T.truthy("updateAll rejects", result.err)
+ T.eq("nothing is sent to Director", result.sent, 0)
+ T.eq("the installed file is put back", root[RUNNING], INSTALLED)
++T.eq("the backup is removed after verified rollback", root[RUNNING .. ".previous"], nil)
++
++T.section("a failed rollback keeps the backup available for retry")
++local writes = 0
++C4.FileWrite = function(self, fh, count, data)
++  writes = writes + 1
++  if writes >= 3 then
++    error("controller cannot write to the installed path")
++  end
++  return realFileWrite(self, fh, count, data)
++end
++result = update({ RUNNING })
++local retained = "could not restore " .. RUNNING .. "; the previous package is saved as " .. RUNNING .. ".previous"
++T.eq("the refusal identifies the retained file", result.err, retained)
++T.eq("nothing is sent to Director", result.sent, 0)
++T.eq("the previous archive is still recoverable", root[RUNNING .. ".previous"], INSTALLED)
++
++writes = 0
++C4.FileWrite = function(self, fh, count, data)
++  writes = writes + 1
++  if writes >= 2 then
++    return -1
++  end
++  return realFileWrite(self, fh, count, data)
++end
++result = update({ RUNNING })
++T.eq("a further failure still names the verified backup", result.err, retained)
++T.eq("the retry keeps the original backup", root[RUNNING .. ".previous"], INSTALLED)
+ C4.FileWrite = realFileWrite
++result = update({ RUNNING })
++T.eq("a healthy retry installs the release", root[RUNNING], RELEASE)
++T.eq("the backup is removed after verified replacement", root[RUNNING .. ".previous"], nil)
++T.eq("it is sent to Director", result.sent, 1)
+
+ T.section("a failed download writes nothing")
++root[RUNNING] = INSTALLED
+ local COMPANION = "example_companion.c4z"
+ updater.getLatestRelease = function()
+   return deferred.new():resolve({
 diff --git a/template/tools/globals.py b/template/tools/globals.py
 index 8b3ee3e..9b2ae9f 100755
 --- a/template/tools/globals.py
