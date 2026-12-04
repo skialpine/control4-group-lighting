@@ -14,6 +14,11 @@ local function replay(case)
       p:member(id, true)
     end
     local scope = p:load(GROUP, { 801, 802, 803, 804, 805 })
+    local directorLog = {}
+    function scope.env.C4:ErrorLog(message)
+      directorLog[#directorLog + 1] = message
+    end
+    T.eq("driver logging is disabled", scope.env.Properties["Log Mode"], "Off")
     p.clock.run(3000)
     local group = scope.env.require("group.group")
     group.configure({ feedbackDelay = 250, keepSync = case.keepSync == true })
@@ -59,6 +64,9 @@ local function replay(case)
         end
         recoveryCount = recoveryCount + 1
         recovery = { target = id, rate = tonumber(params.RATE) }
+        if case.handoffFails then
+          error("simulated corrective handoff failure")
+        end
         if case.retryLost then
           return
         end
@@ -112,13 +120,38 @@ local function replay(case)
     if case.keepSync then
       T.eq("a late nonzero report does not bring other fixtures back on", p.members[801].level, 0)
     end
+    if case.directorEvents then
+      local lines = table.concat(directorLog, "\n")
+      for _, event in ipairs(case.directorEvents) do
+        T.contains("Director records " .. event, lines, event)
+      end
+      T.contains("Director records the group, member and original command", lines, "group=7101 member=802 original=")
+      if case.retries and not case.retryLost and not case.handoffFails then
+        T.truthy(
+          "Director records the Off report after the retry",
+          lines:match("event=member_report level=0 retry=%d+")
+        )
+      end
+    elseif not case.contradiction then
+      T.eq("ordinary Off leaves the Director log alone", directorLog, {})
+    end
   end, debug.traceback)
   p:done()
   T.check("fault replay completed", ok, err)
 end
 
 replay({ name = "Ordinary Off with no contrary feedback", level = 0 })
-replay({ name = "Logged sequence with a dropped first Off", contradiction = true, retries = true, level = 0 })
+replay({
+  name = "Logged sequence with a dropped first Off",
+  contradiction = true,
+  retries = true,
+  level = 0,
+  directorEvents = {
+    "elapsed_ms=2183 event=contradiction level=28 initial_rate_ms=150 first_off_report_ms=8",
+    "event=member_report level=0 retry=-",
+    "event=retry_handed_off retry=",
+  },
+})
 replay({
   name = "Repeated contrary reports cannot send a second retry or bring the group back on",
   contradiction = true,
@@ -127,6 +160,7 @@ replay({
   retries = true,
   keepSync = true,
   level = 28,
+  directorEvents = { "event=retry_handed_off", "event=member_report level=28 retry=" },
 })
 replay({
   name = "Slow successful Off with target-only feedback",
@@ -135,7 +169,21 @@ replay({
   retries = true,
   level = 0,
 })
-replay({ name = "A newer group On cancels the corrective Off", contradiction = true, newOn = true, level = 60 })
+replay({
+  name = "A newer group On cancels the corrective Off",
+  contradiction = true,
+  newOn = true,
+  level = 60,
+  directorEvents = { "event=retry_skipped reason=new_level_command" },
+})
+replay({
+  name = "A failed corrective handoff is visible in Director",
+  contradiction = true,
+  retries = true,
+  handoffFails = true,
+  level = 28,
+  directorEvents = { "event=retry_handoff_failed retry=" },
+})
 replay({ name = "An offline member does not get a corrective Off", contradiction = true, offline = true, level = 28 })
 replay({ name = "A removed member does not get a corrective Off", contradiction = true, removed = true, level = 28 })
 replay({
@@ -150,6 +198,7 @@ replay({
   spacing = 1000,
   finishAt = 5500,
   level = 28,
+  directorEvents = { "event=retry_skipped reason=expired" },
 })
 replay({
   name = "A corrective Off that expires during the feedback delay is discarded",
