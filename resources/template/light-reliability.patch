@@ -1,8 +1,8 @@
 diff --git a/example-driver/drivers/example_light/driver.lua b/example-driver/drivers/example_light/driver.lua
-index 7be839e..b4ddaf2 100644
+index c0f1a24..d74fccc 100644
 --- a/example-driver/drivers/example_light/driver.lua
 +++ b/example-driver/drivers/example_light/driver.lua
-@@ -188,6 +188,12 @@ function OnDriverLateInit()
+@@ -179,6 +179,12 @@ function OnDriverLateInit()
    --#endif
  end
 
@@ -33,10 +33,10 @@ index 9f91535..7fbcfb4 100644
 +
  return { version = C.RIG_VERSION, rigs = { example_light = { rig } } }
 diff --git a/template/src/lib/light.lua b/template/src/lib/light.lua
-index fd734ca..b4fb76d 100644
+index dd4ddce..03aa390 100644
 --- a/template/src/lib/light.lua
 +++ b/template/src/lib/light.lua
-@@ -222,6 +222,9 @@ end
+@@ -260,6 +260,9 @@ end
  --- One device state.
  --- @param report LightReport
  function Light:report(report)
@@ -46,14 +46,14 @@ index fd734ca..b4fb76d 100644
    local why = unfit(report)
    if why then
      log:error("Light:report: the report is dropped: %s", why)
-@@ -255,6 +258,35 @@ function Light:lost()
+@@ -298,6 +301,38 @@ function Light:lost()
    self:_tellGroups()
  end
 
 +--- A detached, read-only diagnostic snapshot. Reading it sends no commands and changes no deadlines.
 +function Light:diagnostics()
 +  local pending = {}
-+  for aspect, window in pairs(self.ledger.windows) do
++  for aspect, window in pairs(self.ledger and self.ledger.windows or {}) do
 +    pending[aspect] = {
 +      kind = window.kind,
 +      deadlineMs = window.deadline,
@@ -67,7 +67,8 @@ index fd734ca..b4fb76d 100644
 +    started = self.started == true,
 +    online = self.online,
 +    queuedReports = #self.waiting,
-+    state = TableDeepCopy(self.motion:view()),
++    capabilityErrors = TableDeepCopy(self.capErrors),
++    state = self.motion and TableDeepCopy(self.motion:view()),
 +    pending = pending,
 +  }
 +end
@@ -76,12 +77,24 @@ index fd734ca..b4fb76d 100644
 +--- instance from one not started yet, whose reports must wait for start().
 +function Light:stop()
 +  self.started, self.online, self.waiting = nil, false, {}
-+  self:_endRun()
++  if self.profile then
++    self:_endRun()
++  end
 +end
 +
  --- Reset Driver: end the run, tell offline until the next report, ask the device.
  function Light:reset()
-   self:_endRun()
+   if not self:_load() then
+@@ -316,6 +351,9 @@ end
+ --- A motion command from the proxy. The proxy hears an answer for what it asked, even when nothing changes.
+ --- @param intent LightIntent
+ function Light:command(intent)
++  if not self:_load() then
++    return
++  end
+   self.proxy:taken(intent)
+   self:_followUp(self:_move(intent))
+ end
 diff --git a/template/src/lib/light/groups.lua b/template/src/lib/light/groups.lua
 index 6ba52f8..e7a5dfe 100644
 --- a/template/src/lib/light/groups.lua
@@ -247,7 +260,7 @@ index 6ba52f8..e7a5dfe 100644
      if id and self.told[groupId] ~= text then
        self.told[groupId] = text
 diff --git a/template/src/lib/light/proxy.lua b/template/src/lib/light/proxy.lua
-index 2b594b3..7f1f241 100644
+index f3244c6..041cad0 100644
 --- a/template/src/lib/light/proxy.lua
 +++ b/template/src/lib/light/proxy.lua
 @@ -616,6 +616,10 @@ function LightProxy:_syncSettings()
@@ -311,10 +324,10 @@ index 2b594b3..7f1f241 100644
        return
      end
 diff --git a/template/src/lib/light/types.lua b/template/src/lib/light/types.lua
-index 276f9aa..925992e 100644
+index 74ce482..fb61a75 100644
 --- a/template/src/lib/light/types.lua
 +++ b/template/src/lib/light/types.lua
-@@ -163,6 +163,9 @@ Types.API = 1
+@@ -154,6 +154,9 @@ Types.API = 2
 
  --- What the proxy shows that a device page may mirror.
  --- @class LightShown
@@ -324,7 +337,7 @@ index 276f9aa..925992e 100644
  --- @field kelvin integer|nil The Kelvin the proxy shows; nil in full color or without CCT.
  --- @field minOn integer Min On Level, 1-100.
  --- @field maxOn integer Max On Level, 1-100.
-@@ -229,6 +232,14 @@ Types.API = 1
+@@ -219,6 +222,14 @@ Types.API = 2
  --   device's first report, and asks refresh() once. Reports given before it are taken then, in order. The
  --   capabilities are told at each connection's first report whatever 6661 lists.
  --
@@ -396,7 +409,7 @@ index 0065080..189a0fb 100644
      call: call,
      follow: follow,
 diff --git a/template/test/light_conformance.lua b/template/test/light_conformance.lua
-index 2230507..7516c4b 100644
+index 0d81117..1bea509 100644
 --- a/template/test/light_conformance.lua
 +++ b/template/test/light_conformance.lua
 @@ -22,6 +22,23 @@ C.RIG_VERSION = Rig.VERSION
@@ -834,15 +847,15 @@ index 393adcb..d237555 100644
  --- @param b number|nil
  --- @param tolerance number|nil
 diff --git a/tests/light/test_contract.lua b/tests/light/test_contract.lua
-index d9b071a..6bd7b64 100644
+index 9442b51..b7915fa 100644
 --- a/tests/light/test_contract.lua
 +++ b/tests/light/test_contract.lua
 @@ -1,7 +1,7 @@
  local T = require("testlib")
  local Types = require("lib.light.types")
 
--local CONTRACT = { api = 1, hash = 1332581566 }
-+local CONTRACT = { api = 1, hash = 83124602 }
+-local CONTRACT = { api = 2, hash = 1879333237 }
++local CONTRACT = { api = 2, hash = 437141817 }
 
  --- @return string
  local function source()
@@ -908,7 +921,7 @@ index 2f5d2c8..39a8fd9 100644
 +
  T.finish()
 diff --git a/tests/light/test_light_group.lua b/tests/light/test_light_group.lua
-index 0cceb3e..5b26cca 100644
+index 868589a..8398682 100644
 --- a/tests/light/test_light_group.lua
 +++ b/tests/light/test_light_group.lua
 @@ -63,7 +63,8 @@ local function member(level, o)

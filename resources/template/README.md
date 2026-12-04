@@ -1,14 +1,15 @@
 # Pending shared template additions
 
 `light-reliability.patch` contains local changes against
-[finitelabs/control4-driver-template v0.9.117](https://github.com/finitelabs/control4-driver-template/tree/v0.9.117)
-(commit `1041c5fe4fd0329fd5363a5da65e9e710362baa4`). It includes local changes
+[finitelabs/control4-driver-template v0.10.0](https://github.com/finitelabs/control4-driver-template/tree/v0.10.0)
+(commit `340e597f455ad9b9dfd51f7dbc73534b02a0e41b`). It includes local changes
 to shared source, example integration, and tests.
 
 The changes were developed in a separate template checkout, tested through a
 fresh Copier render, then copied into this driver's template-owned files:
 
-- `src/lib/light.lua`: unload cleanup and read-only diagnostics.
+- `src/lib/light.lua`: unload cleanup and read-only diagnostics, including
+  before the engine reads the proxy capabilities.
 - `src/lib/light/groups.lua`: skip missing group drivers and clear stale
   memberships after a second project lookup confirms their absence.
 - `src/lib/light/proxy.lua` and `types.lua`: complete display state callbacks

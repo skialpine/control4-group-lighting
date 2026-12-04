@@ -139,10 +139,15 @@ if not string.pack then
     end
     return table.concat(out)
   end
+  -- Like lpack, it stops at the first value the data is too short for and returns those before it.
   function string.unpack(data, fmt, pos)
     pos = pos or 1
     local out = {}
     for c in fmt:gmatch(".") do
+      local size = c == "f" and 4 or CODE[c] and CODE[c][1]
+      if size and pos + size - 1 > #data then
+        break
+      end
       if c == "<" or c == ">" or c == "=" then
       elseif c == "f" then
         local v
@@ -186,6 +191,30 @@ end
 -- Returns the running driver's filename, extension included.
 function C4:GetDriverFileName()
   return "example.c4z"
+end
+
+-- A transfer starts and never answers, as to a host that is not there. A test that needs an answer replaces C4.url.
+local Transfer = {}
+Transfer.__index = Transfer
+for _, name in ipairs({
+  "SetOption",
+  "SetOptions",
+  "OnHeaders",
+  "OnBodyChunk",
+  "OnDone",
+  "Get",
+  "Post",
+  "Put",
+  "Delete",
+  "Custom",
+}) do
+  Transfer[name] = function(self)
+    return self
+  end
+end
+function Transfer:Cancel() end
+function C4:url()
+  return setmetatable({}, Transfer)
 end
 -- The controller checks the type of each argument it is handed, by place, so a nil handed as the 4th or 5th
 -- argument is refused even when nothing follows it. The messages are the controller's (4.3.0, 2026-11-10).
@@ -461,13 +490,19 @@ function C4:GetBoundProviderDevice(deviceId, bindingId)
   return 0
 end
 
---- @param section string A driver.xml section. Only "connections" is modeled.
+--- @param section string A driver.xml section. Only "connections", "model" and "version" are modeled.
 --- @return string|nil xml The section as XML.
 function C4:GetDriverConfigInfo(section)
   -- Empty, not nil, so UpdateProperty validates nothing rather than printing an XMLCapture
   -- error. Every repo shares this shim, so a canned config would be the wrong driver.xml.
   if section == "config" then
     return ""
+  end
+  if section == "model" then
+    return "Example Driver"
+  end
+  if section == "version" then
+    return "1"
   end
   if section ~= "connections" then
     return nil
@@ -1724,6 +1759,29 @@ function C4:GetDevicesByC4iName(c4iName)
   return found
 end
 
+-- C4:GetCapabilityById answers a proxy's static capabilities, each as driver.xml declares it: the element's text, a
+-- nested element's inner XML, and "" for one driver.xml lacks. A notify's dynamic capabilities never change it.
+
+--- @type table<string, string>
+local shim_capabilities = {}
+
+--- @param capabilities table<string, string>|nil The driver.xml capabilities C4:GetCapabilityById answers, by name.
+function ShimSetCapabilities(capabilities)
+  shim_capabilities = capabilities or {}
+end
+
+--- @return table<string, string>
+function ShimCapabilities()
+  return shim_capabilities
+end
+
+function C4:GetCapabilityById(deviceId, name)
+  if deviceId == nil or name == nil then
+    error("Not enough arguments passed (expected 2: devId, name)", 2)
+  end
+  return shim_capabilities[tostring(name)] or ""
+end
+
 local shim_room = 1
 --- The room this driver is in, for C4:RoomGetId.
 function ShimSetRoom(roomId)
@@ -1742,7 +1800,8 @@ end
 local shim_driver_files = {}
 local shim_next_id = 9000
 
---- @param files string[] The driver files C4:AddDevice can add; any other is not on the controller.
+--- @param files string[] The driver files C4:AddDevice can add, along with any file in ShimFiles("C4Z_ROOT"). Any other
+--- file counts as not on the controller.
 function ShimSetDriverFiles(files)
   shim_driver_files = {}
   for _, file in ipairs(files or {}) do
@@ -1770,7 +1829,7 @@ function ShimAnswerAdds()
   for _, add in ipairs(adds) do
     local id = 0
     local info = { Name = "error", Value = "Unable to load driver " .. add.file, Attributes = {}, ChildNodes = {} }
-    if shim_driver_files[add.file] then
+    if shim_driver_files[add.file] or ShimFiles("C4Z_ROOT")[add.file] then
       id, shim_next_id = shim_next_id, shim_next_id + 2
       local name = add.name or (add.file:gsub("%.c4z$", ""))
       shim_devices[id] =
@@ -2017,11 +2076,24 @@ end
 --- The slot is cleared before the callback runs, so a callback that re-arms the
 --- same timer is not immediately fired again. Every persist write made before it
 --- lands first; one a callback makes waits for the next.
-function ShimFireTimers()
+--- Given SetTimer names, it fires only those, so a test can leave an hour-long
+--- window (the Support Code's, a driver's Log Mode) open.
+--- @param ... string
+function ShimFireTimers(...)
   ShimPersistLand()
+  local only
+  if select("#", ...) > 0 then
+    only = {}
+    for i = 1, select("#", ...) do
+      local handle = (rawget(_G, "Timer") or {})[(select(i, ...))]
+      if handle ~= nil then
+        only[handle] = true
+      end
+    end
+  end
   local due = {}
   for id, timer in pairs(timers) do
-    if not timer.cancelled then
+    if not timer.cancelled and (only == nil or only[timer.handle]) then
       due[id] = timer
     end
   end

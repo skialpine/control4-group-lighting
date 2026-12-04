@@ -109,6 +109,22 @@ fmt-md: $(VENV_STAMP)
 	done; \
 	[ -z "$$files" ] || $(VENV_PY) tools/docs.py fmt --wrap 80 $$files
 
+# Lossy but not visibly: run it after adding or exporting PNGs. resources/ is the
+# template's images and the DriverCentral listing art, which ships in no .c4z.
+# A second run changes nothing: pngquant skips a palette PNG (IHDR color type 3),
+# which is what it writes, oxipng keeps the color type (--nc), and oxipng runs
+# first so pngquant's size comparison can't come out differently next time.
+.PHONY: images
+images: ## Compress the repo's PNGs outside resources/ (brew install pngquant oxipng)
+	@git ls-files --cached --others --exclude-standard '*.png' ':!:resources/**' | while IFS= read -r f; do \
+		oxipng -q -o 4 --nc --strip safe "$$f" || exit 1; \
+		if [ "$$(od -An -tu1 -j25 -N1 "$$f" | tr -d ' ')" != 3 ]; then \
+			pngquant --quality 80-95 --skip-if-larger --strip --force --output "$$f" -- "$$f"; \
+			code=$$?; [ $$code -eq 0 ] || [ $$code -eq 98 ] || [ $$code -eq 99 ] || exit 1; \
+		fi; \
+		oxipng -q -o 4 --nc --strip safe "$$f" || exit 1; \
+	done
+
 # ─── Check ────────────────────────────────────────────────────────────────────
 # Assert-only mirror of fmt (--check, no rewrite), that the Build workflow
 # passes the build secrets .env.default declares, and that every driver.xml
@@ -162,8 +178,18 @@ check-sort-order:
 
 # ─── Preprocess ───────────────────────────────────────────────────────────────
 
+# oss is the one distribution a repo can't drop: release.yml builds the GitHub
+# Release from it. DISTRIBUTIONS := oss is the supported narrowing (CONTRIBUTING.md,
+# Distributions). Checked in the recipe, after Makefile.local has been read.
+.PHONY: check-distributions
+check-distributions:
+	@case " $(DISTRIBUTIONS) " in *" oss "*) ;; *) \
+		echo "Error: DISTRIBUTIONS is '$(DISTRIBUTIONS)', but it must include oss: releases are built from it. DISTRIBUTIONS := oss is the one supported narrowing (CONTRIBUTING.md, Distributions)." >&2; \
+		exit 1;; \
+	esac
+
 .PHONY: preprocess
-preprocess: ## Run preprocessor for all distributions
+preprocess: check-distributions ## Run preprocessor for all distributions
 	@for build in $(DISTRIBUTIONS); do \
 		./tools/preprocess.py --$$build || exit 1; \
 	done
@@ -219,8 +245,14 @@ docs-readme: preprocess $(VENV_STAMP)
 
 # What a DriverCentral upload needs beyond the zip and the PDFs: the listing's
 # description, Revisions tab and images. It sits beside the zip integrators
-# download, not in it.
+# download, not in it. An oss-only repo has no listing and writes nothing under
+# dist/drivercentral, so CI uploads no drivercentral artifact. Makefile.local is
+# included last, so the check is made in the recipe, which expands once every
+# makefile is read: a prerequisite list here would still see the default.
 docs-drivercentral: preprocess $(VENV_STAMP)
+	$(if $(filter drivercentral,$(DISTRIBUTIONS)),$(DOCS_DRIVERCENTRAL),@echo "No drivercentral in DISTRIBUTIONS: no DriverCentral listing")
+
+define DOCS_DRIVERCENTRAL
 	@rm -rf dist/drivercentral/listing && mkdir -p dist/drivercentral/listing
 	$(VENV_PY) tools/docs.py revisions \
 		build/drivercentral/drivers/$(README_DRIVER)/www/documentation/index.md \
@@ -230,7 +262,7 @@ docs-drivercentral: preprocess $(VENV_STAMP)
 			resources/drivercentral/description.md dist/drivercentral/listing/description.html; \
 	fi
 	@if grep -q FACTS-STRIP-URL resources/drivercentral/description.md 2>/dev/null; then \
-		echo "::warning file=resources/drivercentral/description.md::The facts strip isn't uploaded to DriverCentral yet, so description.html has no facts strip. Upload banners/facts-strip-2400x136.png through the description editor and put its URL in place of FACTS-STRIP-URL."; \
+		echo "::warning file=resources/drivercentral/description.md::The facts strip isn't uploaded to DriverCentral yet, so description.html has no facts strip. Upload banners/facts-strip-1200x68.png through the description editor and put its URL in place of FACTS-STRIP-URL."; \
 	fi
 	@cd resources/drivercentral 2>/dev/null || exit 0; \
 	for f in product-card-300x300.png banners/*.png photos/*.png; do \
@@ -238,6 +270,7 @@ docs-drivercentral: preprocess $(VENV_STAMP)
 		mkdir -p "$(CURDIR)/dist/drivercentral/listing/$$(dirname "$$f")"; \
 		cp "$$f" "$(CURDIR)/dist/drivercentral/listing/$$f"; \
 	done
+endef
 
 docs-html: $(VENV_STAMP)
 	@for build in $(DISTRIBUTIONS); do \
@@ -304,18 +337,22 @@ zip: $(VENV_STAMP) ## Zip the c4z/ and docs/ subfolders per distribution
 
 VERIFY_VERSION := $(if $(filter environment command,$(origin DRIVER_VERSION)),verify-version)
 
-.PHONY: verify verify-pdfs verify-version verify-clean
+.PHONY: verify verify-pdfs verify-size verify-version verify-clean
 ifeq ($(DRIVERS),)
 verify:
 	@echo "No drivers/*/driver.xml yet: nothing to verify."
 else
-verify: verify-pdfs $(VERIFY_VERSION) verify-clean ## Check what the build made, as CI does
+verify: verify-pdfs verify-size $(VERIFY_VERSION) verify-clean ## Check what the build made, as CI does
 endif
 
 verify-pdfs: $(VENV_STAMP)
 	@for build in $(DISTRIBUTIONS); do \
 		$(VENV_PY) tools/package.py check-pdfs "$$build" || exit 1; \
 	done
+
+# Only the OSS build: DriverCentral packages never go through the GitHub updater.
+verify-size: $(VENV_STAMP)
+	@$(VENV_PY) tools/package.py check-size oss
 
 verify-version: $(VENV_STAMP)
 	@for build in $(DISTRIBUTIONS); do \
@@ -379,8 +416,9 @@ dc-release: ## Download a release's DriverCentral upload into dist/release/<tag>
 ICON_STYLE ?= shaped
 
 .PHONY: icons
-icons: ## Export the icons and doc images from resources/Driver Icons.sketch (needs Sketch)
+icons: ## Export the icons and doc images from resources/Driver Icons.sketch, then compress them (needs Sketch)
 	python3 tools/icons.py --style $(ICON_STYLE)
+	@$(MAKE) --no-print-directory images
 
 # ─── Build ────────────────────────────────────────────────────────────────────
 
@@ -389,9 +427,9 @@ ifeq ($(DRIVERS),)
 build build-nodocs:
 	@echo "No drivers/*/driver.xml yet: nothing to build."
 else
-build: check-deps clean-build fmt preprocess gen-squishy update-xml docs package zip ## Full build
+build: check-distributions check-deps clean-build fmt preprocess gen-squishy update-xml docs package zip ## Full build
 
-build-nodocs: check-deps clean-build fmt preprocess gen-squishy update-xml package ## Build without docs
+build-nodocs: check-distributions check-deps clean-build fmt preprocess gen-squishy update-xml package ## Build without docs
 endif
 
 # ─── Clean ────────────────────────────────────────────────────────────────────

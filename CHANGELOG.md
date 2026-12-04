@@ -18,6 +18,19 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 - Removed
 -->
 
+## Unreleased
+
+### Changed
+
+- Update to template v0.10.0. Declare the group's static Light V2 capabilities
+  in `driver.xml` and continue to detect brightness and color support from
+  members.
+- Adopt the shared updater's support for larger driver files and verify that the
+  open-source package stays within the update size budget.
+- Build the open-source distribution by default.
+- Use the template's properties card in the Composer Settings view and its
+  message helper for group snapshots.
+
 ## v2026112101-beta.1 - 2026-11-21
 
 ### Changed
