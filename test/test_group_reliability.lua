@@ -159,14 +159,24 @@ local replayed, replayError = xpcall(function()
   local function reportLevel(id, level)
     local member = project.members[id]
     scope.env.ExecuteCommand("LIGHT_GROUP_STATE", {
-      MEMBER_ID = id, ONLINE = true, ON = level > 0, LEVEL = level, X = member.x, Y = member.y, MODE = "cct",
+      MEMBER_ID = id,
+      ONLINE = true,
+      ON = level > 0,
+      LEVEL = level,
+      X = member.x,
+      Y = member.y,
+      MODE = "cct",
     })
   end
   scope.proxy:link(302, "DO_CLICK")
   project.clock.run(10)
   reportLevel(802, 0) -- The fixture's driver reports its Off target before the fixture acts.
   project.clock.run(2170)
-  T.eq("the fixture is still lit when the group shows Off", { project.members[802].level, scope.proxy.level }, { 28, 0 })
+  T.eq(
+    "the fixture is still lit when the group shows Off",
+    { project.members[802].level, scope.proxy.level },
+    { 28, 0 }
+  )
 
   reportLevel(802, 28)
   project.clock.run(20)
