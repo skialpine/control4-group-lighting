@@ -132,6 +132,70 @@ run(true, function(h)
   T.eq("the new brightness reaches the proxy", h.proxy.level, 78)
 end)
 
+T.section("Duplicate Off reports do not hide another member's late brightness")
+local project = require("group_project_rig").new()
+local replayed, replayError = xpcall(function()
+  for id = 801, 805 do
+    project:member(id, true)
+  end
+  local scope = project:load(7101, { 801, 802, 803, 804, 805 })
+  local group = scope.env.require("group.group")
+  project.clock.run(3000)
+  scope.proxy:send("SET_LEVEL", { LEVEL = 28 })
+  scope.proxy:send("SET_CLICK_RATE_DOWN", { RATE = 150 })
+  project.clock.run(3000)
+
+  local send, delayedOff = project.send, nil
+  function project:send(from, id, command, params)
+    if id == 1802 and command == "LIGHT_GROUP_COMMAND" and params.KIND == "off" then
+      delayedOff = function()
+        send(self, from, id, command, params)
+      end
+      return
+    end
+    return send(self, from, id, command, params)
+  end
+
+  local function reportLevel(id, level)
+    local member = project.members[id]
+    scope.env.ExecuteCommand("LIGHT_GROUP_STATE", {
+      MEMBER_ID = id,
+      ONLINE = true,
+      ON = level > 0,
+      LEVEL = level,
+      X = member.x,
+      Y = member.y,
+      MODE = "cct",
+    })
+  end
+  scope.proxy:link(302, "DO_CLICK")
+  project.clock.run(10)
+  reportLevel(802, 0) -- The fixture's driver reports its Off target before the fixture acts.
+  project.clock.run(2170)
+  T.eq(
+    "the fixture is still lit when the group shows Off",
+    { project.members[802].level, scope.proxy.level },
+    { 28, 0 }
+  )
+
+  reportLevel(802, 28)
+  project.clock.run(20)
+  for _ = 1, 3 do
+    reportLevel(801, 0)
+    project.clock.run(100)
+  end
+  T.eq("the late level reaches Control4 despite duplicate Off reports", scope.proxy.level, 28)
+  T.eq("one member is still reported on", group.status().on, 1)
+  T.falsy("the members are out of step", group.status().inSync)
+
+  assert(delayedOff)()
+  project.clock.run(500)
+  T.eq("the last member's Off reaches Control4", scope.proxy.level, 0)
+  T.truthy("all members are back in step", group.status().inSync)
+end, debug.traceback)
+project:done()
+T.check("the delayed Off replay completed", replayed, replayError)
+
 for _, native in ipairs({ false, true }) do
   T.section((native and "Native" or "Proxy") .. " failure is isolated to its member")
   run(native, function(h)
