@@ -27,6 +27,7 @@ local supportCode = require("lib.support-code")
 --#ifndef DRIVERCENTRAL
 local driverFilenames = require("lib.driver-filenames")
 local githubUpdater = require("lib.github-updater")
+local redact = require("lib.redact")
 --#endif
 
 local Page = require("lib.ui.page")
@@ -365,17 +366,28 @@ end
 
 --#ifndef DRIVERCENTRAL
 --- Update the driver from the GitHub repository.
---- @param forceUpdate? boolean Force the update even if already up to date.
+--- @param forceUpdate? boolean Reinstall the same version and report the manual check's result.
 function UpdateDrivers(forceUpdate)
   log:trace("UpdateDrivers(%s)", forceUpdate)
   githubUpdater
     :updateAll(DRIVER_GITHUB_REPO, driverFilenames, Properties["Update Channel"] == "Prerelease", forceUpdate)
     :next(function(updatedDrivers)
       if updatedDrivers and #updatedDrivers > 0 then
-        log:info("Updated driver(s): %s", table.concat(updatedDrivers, ","))
+        local filenames = table.concat(updatedDrivers, ",")
+        if forceUpdate then
+          log:print("Update sent to Director for %s. Check Driver Version after reload.", filenames)
+        else
+          log:info("Updated driver(s): %s", filenames)
+        end
+      elseif forceUpdate then
+        log:print("No driver update available on the selected channel.")
       end
     end, function(err)
-      log:warn("Driver update failed: %s", err)
+      if forceUpdate then
+        log:print("Driver update failed: %s", redact.value(err))
+      else
+        log:warn("Driver update failed: %s", err)
+      end
     end)
 end
 

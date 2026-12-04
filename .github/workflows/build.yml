@@ -92,19 +92,6 @@ jobs:
       - name: Verify the build
         run: make verify
 
-
-      # A public repo's Actions storage is free, so a PR build keeps 3 days and the rest 14, the most the organization allows.
-      # A repo with no driver yet builds nothing to upload, and one that narrows DISTRIBUTIONS in Makefile.local
-      # doesn't build this distribution at all. make verify has already failed any distribution the Makefile builds
-      # that made nothing, so skipping an absent one hides no broken build.
-      - name: Upload drivercentral artifacts
-        if: always() && hashFiles('drivers/*/driver.xml') != '' && hashFiles('dist/drivercentral/**') != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: drivercentral
-          path: dist/drivercentral/*
-          if-no-files-found: error
-          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
       # A public repo's Actions storage is free, so a PR build keeps 3 days and the rest 14, the most the organization allows.
       # A repo with no driver yet builds nothing to upload, and one that narrows DISTRIBUTIONS in Makefile.local
       # doesn't build this distribution at all. make verify has already failed any distribution the Makefile builds

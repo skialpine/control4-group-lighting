@@ -1,4 +1,4 @@
-<!-- Copyright 2026 the control4-group-lighting contributors. Licensed under the GNU AGPL v3. -->
+<!-- Copyright 2026 the control4-group-lighting contributors. Licensed under the GNU AGPL-3.0. -->
 
 <style>
 @media print {
@@ -323,8 +323,9 @@ What holding the cycle's button does.
 
 #### Update Drivers
 
-Fetches and installs the latest release allowed by **Update Channel**, even when
-the installed version already matches. Automatic checks run every 30 minutes and
+Fetches the highest version allowed by **Update Channel**. A manual check can
+reinstall the same version and skips older versions. The Lua tab shows the
+result even when **Log Mode** is Off. Automatic checks run every 30 minutes and
 install only a newer version.
 
 <!-- #endif -->
