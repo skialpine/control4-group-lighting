@@ -24,16 +24,11 @@ table.rows td { padding: 8px; border-bottom: 1px dashed var(--border); vertical-
 table.rows tr:last-child td { border-bottom: none; }
 table.rows td.state, table.rows th.state { border-left: 1px solid var(--border); padding-left: 14px; white-space: nowrap; }
 table.rows .name { font-weight: 600; }
-table.rows .hint { color: var(--text-muted); font-size: 12px; }
-table.rows tr.section td { font-size: 11px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-muted); padding-top: 16px; border-bottom: 1px solid var(--border); }
-table.rows td.value { width: 46%; }
-table.rows td.value input, table.rows td.value select, .field {
+.field {
   width: 100%; padding: 6px 8px; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius); color: var(--text); font-size: 13px; font-family: var(--font);
 }
-table.rows td.value input:focus, table.rows td.value select:focus, .field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15); }
-table.rows td.value .readonly { color: var(--text-muted); }
-table.rows td.value .error { color: var(--danger); font-size: 11px; margin-top: 3px; }
+.field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15); }
 
 .dot { font-weight: 600; white-space: nowrap; }
 .dot::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 7px; vertical-align: 1px; }
@@ -136,10 +131,9 @@ table.rows tr.left-out .name { color: var(--text-muted); font-weight: 500; }
 
 <div class="panel" id="panel-settings">
   <h2>Settings</h2>
-  <div class="sub">The driver's properties, the same as on the Properties tab. A change made on either shows on both.</div>
+  <div class="sub">Changes here also appear in Composer’s Properties tab.</div>
   <div class="card">
-    <div class="head"><h3>Settings</h3><span class="count" id="s-count"></span></div>
-    <table class="rows" id="s-table"></table>
+    <div id="settings-properties"></div>
   </div>
 </div>
 
@@ -148,8 +142,6 @@ table.rows tr.left-out .name { color: var(--text-muted); font-weight: 500; }
 
 var esc = Kit.esc;
 var group = null; // The driver's last GROUP_DATA.
-var properties = []; // The driver's last CONFIG_DATA.
-var propertyErrors = {};
 var picked = null; // The picker's checked ids while they differ from the group's, else null.
 
 function byId(id) {
@@ -501,71 +493,6 @@ function readScenes() {
 }
 byId("c-refresh").addEventListener("click", readScenes);
 
-// ── Settings ────────────────────────────────────────────────────────────────
-
-function propertyValue(name) {
-  for (var i = 0; i < properties.length; i++) if (properties[i].name === name) return properties[i].value;
-}
-
-// Shown only while the range is set by hand, as on the Properties tab.
-function hiddenProperty(p) {
-  return /Color Temperature \(K\)$/.test(p.name) && propertyValue("Color Temperature Range") !== "Manual";
-}
-
-function settingControl(p, i) {
-  var attrs = ' id="set-' + i + '" data-prop="' + esc(p.name) + '"';
-  if (p.readonly) return '<span class="readonly">' + (esc(p.value) || "-") + "</span>";
-  if (p.choices) {
-    return (
-      "<select" + attrs + ">" +
-      p.choices
-        .map(function (c) {
-          return "<option" + (c === p.value ? " selected" : "") + ">" + esc(c) + "</option>";
-        })
-        .join("") +
-      "</select>"
-    );
-  }
-  if (p.minimum !== undefined) return '<input type="number"' + attrs + ' min="' + esc(p.minimum) + '" max="' + esc(p.maximum) + '" step="1" value="' + esc(p.value) + '">';
-  return '<input type="text"' + attrs + ' value="' + esc(p.value) + '">';
-}
-
-function renderSettings() {
-  var table = byId("s-table");
-  // A push must not swap a control out from under the one being edited; the next push catches up.
-  if (table.contains(document.activeElement) && document.activeElement !== document.body) return;
-  var rows = [];
-  var section = null;
-  var shown = 0;
-  properties.forEach(function (p, i) {
-    if (hiddenProperty(p)) return;
-    if (p.group !== section) {
-      section = p.group;
-      rows.push('<tr class="section"><td colspan="2">' + esc(section) + "</td></tr>");
-    }
-    shown++;
-    var range = p.minimum !== undefined && !p.readonly ? p.minimum + " to " + p.maximum : "";
-    var hint = [range, p.description].filter(Boolean).join(". ");
-    rows.push(
-      '<tr><td><div class="name">' + esc(p.name) + "</div>" + (hint ? '<div class="hint">' + esc(hint) + "</div>" : "") + "</td>" +
-        '<td class="value">' + settingControl(p, i) + (propertyErrors[p.name] ? '<div class="error">' + esc(propertyErrors[p.name]) + "</div>" : "") + "</td></tr>"
-    );
-  });
-  byId("s-count").textContent = shown + " on this driver";
-  table.innerHTML = "<tr><th>Setting</th><th>Value</th></tr>" + rows.join("");
-}
-
-byId("s-table").addEventListener("change", function (e) {
-  var name = e.target.dataset.prop;
-  if (!name) return;
-  delete propertyErrors[name];
-  var value = e.target.value;
-  e.target.blur();
-  for (var i = 0; i < properties.length; i++) if (properties[i].name === name) properties[i].value = value;
-  Kit.sendCommand("_SET_PROPERTY", { property: name, value: value });
-  renderSettings();
-});
-
 // ── Actions ─────────────────────────────────────────────────────────────────
 
 function showOutput(text) {
@@ -590,32 +517,13 @@ byId("a-log").addEventListener("click", function () {
 // ── The driver ──────────────────────────────────────────────────────────────
 
 var handlers = {
-  GROUP_DATA: function (params) {
-    try {
-      group = JSON.parse(params.payload);
-    } catch (e) {
-      return;
-    }
+  GROUP_DATA: function (snapshot) {
+    group = snapshot;
     // A save that has landed is no longer a pending change.
     if (picked && picked.slice().sort().join(",") === memberIds().slice().sort().join(",")) picked = null;
     renderGroup();
     renderPicker();
     renderScenes();
-  },
-  CONFIG_DATA: function (params) {
-    try {
-      properties = JSON.parse(params.properties) || [];
-    } catch (e) {
-      properties = [];
-    }
-    renderSettings();
-  },
-  PROPERTY_ERROR: function (params) {
-    try {
-      var refused = JSON.parse(params.payload);
-      propertyErrors[refused.property] = refused.error;
-    } catch (e) {}
-    renderSettings();
   },
   TEST_LINE: function (params) {
     var out = byId("a-out");
@@ -625,57 +533,58 @@ var handlers = {
 };
 
 Kit.initTabs();
+Kit.initPropertiesCard(byId("settings-properties"));
+var demoProperties = [
+  { name: "Driver Status", group: "Driver Settings", readonly: true, value: "Online" },
+  { name: "Driver Version", group: "Driver Settings", readonly: true, value: "2026120302" },
+  { name: "Log Level", group: "Driver Settings", value: "3 - Info", choices: ["2 - Warning", "3 - Info", "4 - Debug"] },
+  { name: "Light Type", group: "Group Settings", value: "Automatic", choices: ["Automatic", "On/Off", "Dimmer", "Color Temperature", "Full Color"], description: "What the group offers in Navigator." },
+  { name: "Command Delay (ms)", group: "Group Settings", value: "0", minimum: 0, maximum: 2000 },
+  { name: "Keep Lights In Sync", group: "Feedback Settings", value: "On", choices: ["Off", "On"] },
+  { name: "Color Temperature Range", group: "Color Temperature Settings", value: "Automatic", choices: ["Automatic", "Manual"] },
+  { name: "Minimum Color Temperature (K)", group: "Color Temperature Settings", value: "2000", minimum: 1000, maximum: 20000 },
+  { name: "Maximum Color Temperature (K)", group: "Color Temperature Settings", value: "6500", minimum: 1000, maximum: 20000 },
+];
 Kit.demoMode(function (command, params) {
-  if (command === "_GET_CONFIG") {
-    Kit.deliver("CONFIG_DATA", {
-      properties: JSON.stringify([
-        { name: "Driver Status", group: "Driver Settings", readonly: true, value: "Online" },
-        { name: "Driver Version", group: "Driver Settings", readonly: true, value: "20261110" },
-        { name: "Log Level", group: "Driver Settings", value: "3 - Info", choices: ["2 - Warning", "3 - Info", "4 - Debug"] },
-        { name: "Light Type", group: "Group Settings", value: "Automatic", choices: ["Automatic", "On/Off", "Dimmer", "Color Temperature", "Full Color"], description: "What the group offers in Navigator." },
-        { name: "Command Delay (ms)", group: "Group Settings", value: "0", minimum: 0, maximum: 2000 },
-        { name: "Keep Lights In Sync", group: "Feedback Settings", value: "On", choices: ["Off", "On"] },
-        { name: "Color Temperature Range", group: "Color Temperature Settings", value: "Automatic", choices: ["Automatic", "Manual"] },
-      ]),
+  if (command === "_SET_PROPERTY") {
+    demoProperties.forEach(function (property) {
+      if (property.name === params.property && !property.readonly) property.value = params.value;
     });
+  }
+  if (command === "_GET_PROPERTIES" || command === "_SET_PROPERTY") {
+    Kit.deliver("PROPERTIES", { properties: demoProperties });
+  } else if (command === "_GET_GROUP") {
     Kit.deliver("GROUP_DATA", {
-      payload: JSON.stringify({
-        name: "Office Lights", status: "Online", total: 3, known: 3, offline: 0, on: 3, inSync: false, level: 74, kelvin: 3200,
-        dims: true, color: false, cct: true, minKelvin: 2203, maxKelvin: 6536, trackedId: null,
-        lights: [
-          { id: 1, name: "Left", dimmable: true, cct: true, minKelvin: 2203, maxKelvin: 6536, level: 74, kelvin: 3200 },
-          { id: 2, name: "Center", dimmable: true, cct: true, minKelvin: 2203, maxKelvin: 6536, level: 74, kelvin: 3200 },
-          { id: 3, name: "Right", dimmable: true, cct: true, minKelvin: 2203, maxKelvin: 6536, level: 23, kelvin: 2240 },
+      name: "Office Lights", status: "Online", total: 3, known: 3, offline: 0, on: 3, inSync: false, level: 74, kelvin: 3200,
+      dims: true, color: false, cct: true, minKelvin: 2203, maxKelvin: 6536, trackedId: null,
+      lights: [
+        { id: 1, name: "Left", dimmable: true, cct: true, minKelvin: 2203, maxKelvin: 6536, level: 74, kelvin: 3200 },
+        { id: 2, name: "Center", dimmable: true, cct: true, minKelvin: 2203, maxKelvin: 6536, level: 74, kelvin: 3200 },
+        { id: 3, name: "Right", dimmable: true, cct: true, minKelvin: 2203, maxKelvin: 6536, level: 23, kelvin: 2240 },
+      ],
+      available: [
+        { id: 1, name: "Left", room: "Office" }, { id: 2, name: "Center", room: "Office" }, { id: 3, name: "Right", room: "Office" },
+        { id: 4, name: "Stairs", room: "Living Room" }, { id: 5, name: "Fireplace", room: "Living Room" },
+      ],
+      log: ["2026-11-10 13:15:22  Left [1]  RAMP_TO_LEVEL LEVEL=74 TIME=750"],
+      cycle: {
+        known: 18, read: 1794340000, current: { position: 2, id: 21, name: "Office Relax", off: false },
+        scenes: [
+          { id: 20, name: "Office Bright", included: true, others: false },
+          { id: 21, name: "Office Relax", included: true, others: false },
+          { id: 22, name: "Movie Night", included: false, others: true },
         ],
-        available: [
-          { id: 1, name: "Left", room: "Office" }, { id: 2, name: "Center", room: "Office" }, { id: 3, name: "Right", room: "Office" },
-          { id: 4, name: "Stairs", room: "Living Room" }, { id: 5, name: "Fireplace", room: "Living Room" },
-        ],
-        log: ["2026-11-10 13:15:22  Left [1]  RAMP_TO_LEVEL LEVEL=74 TIME=750"],
-        cycle: {
-          known: 18, read: 1794340000, current: { position: 2, id: 21, name: "Office Relax", off: false },
-          scenes: [
-            { id: 20, name: "Office Bright", included: true, others: false },
-            { id: 21, name: "Office Relax", included: true, others: false },
-            { id: 22, name: "Movie Night", included: false, others: true },
-          ],
-        },
-      }),
+      },
     });
   }
 });
 Kit.connectDriver({
   handlers: handlers,
-  onProperty: function (name, value) {
-    for (var i = 0; i < properties.length; i++) if (properties[i].name === name) properties[i].value = value;
-    renderSettings();
-  },
   onConnect: function () {
-    Kit.sendCommand("_GET_CONFIG");
+    Kit.sendCommand("_GET_GROUP");
     readScenes();
   },
 });
-if (!Kit.apiHost) Kit.sendCommand("_GET_CONFIG");
 </script>
 </body>
 </html>

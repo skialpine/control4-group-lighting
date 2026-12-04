@@ -5,6 +5,9 @@ Subcommands:
   package.py xml-get-name <driver.xml>
       Print /devicedata/name. (replaces: xmlstarlet sel)
 
+  package.py c4z-filename <driver.c4zproj>
+      Print the packed archive filename declared in the project.
+
   package.py xml-set <driver.xml> <version|modified> <value>
       Set /devicedata/<version|modified> text in place, preserving the rest of
       the file byte-for-byte. (replaces: xmlstarlet edit --inplace)
@@ -27,6 +30,10 @@ Subcommands:
 
   package.py check-pdfs <build>
       Exit 1 unless dist/<build>/docs holds at least one PDF.
+
+  package.py check-size <build>
+      Exit 1 if any .c4z in dist/<build>/c4z is larger than 4 MiB. A released
+      GitHub updater downloads with a plain transfer that fails past 4 MiB.
 
   package.py check-version <build> <version>
       Exit 1 unless dist/<build>/c4z holds a .c4z and every one's driver.xml
@@ -51,6 +58,18 @@ def xml_get_name(xml_path: Path) -> None:
     if name is None:
         raise SystemExit(f"no /devicedata/name in {xml_path}")
     sys.stdout.write(name)
+
+
+def c4z_filename(project: Path) -> str:
+    root = ElementTree.parse(project).getroot()
+    name = root.get("name", "")
+    if (
+        root.tag != "Driver"
+        or root.get("type") != "c4z"
+        or not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", name)
+    ):
+        raise SystemExit(f"invalid driver archive name in {project}")
+    return f"{name}.c4z"
 
 
 def xml_set(xml_path: Path, tag: str, value: str) -> None:
@@ -149,6 +168,24 @@ def check_pdfs(build: str) -> int:
     return 0
 
 
+# The most a released GitHub updater can download: its plain transfer fails past 4 MiB.
+MAX_C4Z_BYTES = 4_194_304
+
+
+def check_size(build: str) -> int:
+    problems = []
+    for c4z in sorted((Path("dist") / build / "c4z").glob("*.c4z")):
+        size = c4z.stat().st_size
+        if size > MAX_C4Z_BYTES:
+            problems.append(f"{c4z} is {size:,} bytes, over {MAX_C4Z_BYTES:,}")
+    for problem in problems:
+        print(f"Error: {problem}", file=sys.stderr)
+    if problems:
+        print("make images compresses the committed PNGs.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def c4z_version(c4z: Path) -> str:
     with zipfile.ZipFile(c4z) as zf:
         xml = zf.read("driver.xml") if "driver.xml" in zf.namelist() else b""
@@ -218,6 +255,8 @@ def main() -> int:
     cmd, rest = (args[0], args[1:]) if args else ("", [])
     if cmd == "xml-get-name" and len(rest) == 1:
         xml_get_name(Path(rest[0]).resolve())
+    elif cmd == "c4z-filename" and len(rest) == 1:
+        print(c4z_filename(Path(rest[0])))
     elif cmd == "xml-set" and len(rest) == 3:
         xml_set(Path(rest[0]).resolve(), rest[1], rest[2])
     elif cmd == "zip" and len(rest) >= 2:
@@ -228,6 +267,8 @@ def main() -> int:
         return tag_version(rest[0])
     elif cmd == "check-pdfs" and len(rest) == 1:
         return check_pdfs(rest[0])
+    elif cmd == "check-size" and len(rest) == 1:
+        return check_size(rest[0])
     elif cmd == "check-version" and len(rest) == 2:
         return check_version(rest[0], rest[1])
     elif cmd == "check-sort-order" and rest:

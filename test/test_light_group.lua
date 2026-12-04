@@ -109,8 +109,18 @@ local function clear()
   toDevices, toProxy, membership = {}, {}, {}
 end
 
+local D = require("light_drivers")
+D.answerConfig(assert(D.xml(D.root(), "light_group")))
+
 local Light = require("lib.light")
 local group = require("group.group")
+
+T.section("An instance can be inspected and unloaded before Light V2 capabilities are read")
+local unstarted = Light.new(group.adapter(), group.profile())
+T.eq("diagnostics can read an uninitialized instance", unstarted:diagnostics().started, false)
+unstarted:stop()
+T.eq("unload does not initialize the engine", unstarted.profile, nil)
+
 local light = Light.new(group.adapter(), group.profile())
 group.attach(light)
 light:start()

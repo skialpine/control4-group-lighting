@@ -897,17 +897,10 @@ end
 --- @return LightProfile
 function Group.profile()
   return {
-    api = 1,
+    api = 2,
     links = { top = 300, toggle = 301, bottom = 302 },
-    dims = true,
     color = true,
     cct = true,
-    fades = true,
-    maxMs = Caps.RATE_LIMIT,
-    defaultOn = true,
-    scenes = true,
-    onModes = true,
-    flash = true,
   }
 end
 

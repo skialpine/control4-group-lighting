@@ -1,8 +1,8 @@
 diff --git a/example-driver/drivers/example_light/driver.lua b/example-driver/drivers/example_light/driver.lua
-index 7be839e..b4ddaf2 100644
+index c0f1a24..d74fccc 100644
 --- a/example-driver/drivers/example_light/driver.lua
 +++ b/example-driver/drivers/example_light/driver.lua
-@@ -188,6 +188,12 @@ function OnDriverLateInit()
+@@ -179,6 +179,12 @@ function OnDriverLateInit()
    --#endif
  end
 
@@ -33,10 +33,10 @@ index 9f91535..7fbcfb4 100644
 +
  return { version = C.RIG_VERSION, rigs = { example_light = { rig } } }
 diff --git a/template/src/lib/light.lua b/template/src/lib/light.lua
-index fd734ca..b4fb76d 100644
+index dd4ddce..03aa390 100644
 --- a/template/src/lib/light.lua
 +++ b/template/src/lib/light.lua
-@@ -222,6 +222,9 @@ end
+@@ -260,6 +260,9 @@ end
  --- One device state.
  --- @param report LightReport
  function Light:report(report)
@@ -46,14 +46,14 @@ index fd734ca..b4fb76d 100644
    local why = unfit(report)
    if why then
      log:error("Light:report: the report is dropped: %s", why)
-@@ -255,6 +258,35 @@ function Light:lost()
+@@ -298,6 +301,38 @@ function Light:lost()
    self:_tellGroups()
  end
 
 +--- A detached, read-only diagnostic snapshot. Reading it sends no commands and changes no deadlines.
 +function Light:diagnostics()
 +  local pending = {}
-+  for aspect, window in pairs(self.ledger.windows) do
++  for aspect, window in pairs(self.ledger and self.ledger.windows or {}) do
 +    pending[aspect] = {
 +      kind = window.kind,
 +      deadlineMs = window.deadline,
@@ -67,7 +67,8 @@ index fd734ca..b4fb76d 100644
 +    started = self.started == true,
 +    online = self.online,
 +    queuedReports = #self.waiting,
-+    state = TableDeepCopy(self.motion:view()),
++    capabilityErrors = TableDeepCopy(self.capErrors),
++    state = self.motion and TableDeepCopy(self.motion:view()),
 +    pending = pending,
 +  }
 +end
@@ -76,12 +77,24 @@ index fd734ca..b4fb76d 100644
 +--- instance from one not started yet, whose reports must wait for start().
 +function Light:stop()
 +  self.started, self.online, self.waiting = nil, false, {}
-+  self:_endRun()
++  if self.profile then
++    self:_endRun()
++  end
 +end
 +
  --- Reset Driver: end the run, tell offline until the next report, ask the device.
  function Light:reset()
-   self:_endRun()
+   if not self:_load() then
+@@ -316,6 +351,9 @@ end
+ --- A motion command from the proxy. The proxy hears an answer for what it asked, even when nothing changes.
+ --- @param intent LightIntent
+ function Light:command(intent)
++  if not self:_load() then
++    return
++  end
+   self.proxy:taken(intent)
+   self:_followUp(self:_move(intent))
+ end
 diff --git a/template/src/lib/light/groups.lua b/template/src/lib/light/groups.lua
 index 6ba52f8..e7a5dfe 100644
 --- a/template/src/lib/light/groups.lua
@@ -247,7 +260,7 @@ index 6ba52f8..e7a5dfe 100644
      if id and self.told[groupId] ~= text then
        self.told[groupId] = text
 diff --git a/template/src/lib/light/proxy.lua b/template/src/lib/light/proxy.lua
-index 2b594b3..7f1f241 100644
+index f3244c6..041cad0 100644
 --- a/template/src/lib/light/proxy.lua
 +++ b/template/src/lib/light/proxy.lua
 @@ -616,6 +616,10 @@ function LightProxy:_syncSettings()
@@ -311,10 +324,10 @@ index 2b594b3..7f1f241 100644
        return
      end
 diff --git a/template/src/lib/light/types.lua b/template/src/lib/light/types.lua
-index 276f9aa..925992e 100644
+index 74ce482..fb61a75 100644
 --- a/template/src/lib/light/types.lua
 +++ b/template/src/lib/light/types.lua
-@@ -163,6 +163,9 @@ Types.API = 1
+@@ -154,6 +154,9 @@ Types.API = 2
 
  --- What the proxy shows that a device page may mirror.
  --- @class LightShown
@@ -324,7 +337,7 @@ index 276f9aa..925992e 100644
  --- @field kelvin integer|nil The Kelvin the proxy shows; nil in full color or without CCT.
  --- @field minOn integer Min On Level, 1-100.
  --- @field maxOn integer Max On Level, 1-100.
-@@ -229,6 +232,14 @@ Types.API = 1
+@@ -219,6 +222,14 @@ Types.API = 2
  --   device's first report, and asks refresh() once. Reports given before it are taken then, in order. The
  --   capabilities are told at each connection's first report whatever 6661 lists.
  --
@@ -395,8 +408,138 @@ index 0065080..189a0fb 100644
      sendCommand: sendCommand,
      call: call,
      follow: follow,
+diff --git a/template/src/lib/utils.lua b/template/src/lib/utils.lua
+index 585889c..4baf6a4 100644
+--- a/template/src/lib/utils.lua
++++ b/template/src/lib/utils.lua
+@@ -129,23 +129,85 @@ function GetDriverVersion(filename)
+   return Select(ParseXml(FileRead("driver.xml")) or {}, "devicedata", "version") or nil
+ end
+
+---- Replaces a file in the current FileSetDir folder, and puts its old contents back when the write doesn't take.
++--- FileWrite returns nothing. A short write or an SDK exception must both fail verification.
++local function writeAndVerify(filename, contents)
++  local ok, verified = pcall(function()
++    FileWrite(filename, contents, true)
++    return FileRead(filename) == contents
++  end)
++  return ok and verified
++end
++
++--- Remove the backup first. Until it is gone, keep the staged bytes to identify a completed replacement.
++local function clearReplacement(backup, pending)
++  if C4:FileExists(backup) then
++    C4:FileDelete(backup)
++    if C4:FileExists(backup) then
++      return false
++    end
++  end
++  C4:FileDelete(pending)
++  return true
++end
++
++local function restorePackage(filename, backup, previous)
++  if type(previous) ~= "string" or previous == "" or not writeAndVerify(filename, previous) then
++    error(string.format("could not restore %s; the previous package is saved as %s", filename, backup), 0)
++  end
++end
++
++--- Replaces a package in the current FileSetDir folder. Keep the staged package
++--- and the verified backup until the replacement or its rollback is verified.
+ --- @param filename string
+ --- @param contents string
++--- @param current string
+ --- @return boolean written Whether the file now holds `contents`.
+-local function replaceFile(filename, contents)
+-  local previous = C4:FileExists(filename) and FileRead(filename) or nil
+-  FileWrite(filename, contents, true)
+-  -- The vendored FileWrite returns nothing, so only reading the file back shows a failed write.
+-  if FileRead(filename) == contents then
++local function replaceFile(filename, contents, current)
++  local pending = filename .. ".pending"
++  local backup = filename .. ".previous"
++
++  if C4:FileExists(backup) then
++    -- The staged bytes identify a replacement that completed before cleanup.
++    local completed = type(current) == "string" and current ~= "" and current == FileRead(pending)
++    if not completed then
++      local previous = FileRead(backup)
++      if type(current) ~= "string" or current == "" or current ~= previous then
++        restorePackage(filename, backup, previous)
++        current = previous
++      end
++    end
++    if not clearReplacement(backup, pending) and current ~= contents then
++      return false
++    end
++  end
++  -- An earlier invocation may have written the package without updating the project.
++  if current == contents then
+     return true
+   end
+-  if previous ~= nil then
+-    FileWrite(filename, previous, true)
+-  else
+-    C4:FileDelete(filename)
++
++  local hasCurrent = C4:FileExists(filename)
++  if hasCurrent and (type(current) ~= "string" or current == "") then
++    error(string.format("could not read %s before replacing it", filename), 0)
+   end
+-  return false
++  if not writeAndVerify(pending, contents) then
++    C4:FileDelete(pending)
++    return false
++  end
++  if hasCurrent and not writeAndVerify(backup, current) then
++    clearReplacement(backup, pending)
++    return false
++  end
++
++  local updated = writeAndVerify(filename, contents)
++  if not updated then
++    if hasCurrent then
++      restorePackage(filename, backup, current)
++    else
++      C4:FileDelete(filename)
++    end
++  end
++  clearReplacement(backup, pending)
++  return updated
+ end
+
+ --- The request that asks Director to update every driver of a file in the project to the copy in the driver store.
+@@ -214,11 +276,11 @@ local function writePackages(packages)
+     if body ~= nil then
+       UnlockC4ZRoot()
+       C4:FileSetDir("C4Z_ROOT")
+-      -- The file can already match if an earlier install wrote it but Director's update was lost.
+-      if FileRead(package.name) ~= body then
+-        if not replaceFile(package.name, body) then
+-          error(string.format("failed to write %s", package.name), 0)
+-        end
++      local current = FileRead(package.name)
++      if not replaceFile(package.name, body, current) then
++        error(string.format("failed to write %s", package.name), 0)
++      end
++      if current ~= body then
+         log:info("Put %s in the controller's driver store", package.name)
+       end
+       table.insert(written, package.name)
+@@ -230,8 +292,9 @@ end
+ --- Installs drivers the same way an update in Composer does. Each package is written to the controller's driver store,
+ --- then Director is asked (on port 5020) to update the project's devices that use each file. A package with no body is
+ --- the copy this driver carries in its own package. It is installed only when the store doesn't have it, or when the
+---- project's devices run an older version than this driver. If a write fails, the file keeps its old contents and
+---- nothing is sent to Director. Director is asked about one file at a time, because it drops requests still queued on a
++--- project's devices run an older version than this driver. If a replacement fails, the old package is restored or
++--- kept under its .previous filename. Nothing is sent to Director if a write fails. Director is asked about one file
++--- at a time, because it drops requests still queued on a
+ --- closed socket. This driver's own file goes last, because updating it reloads this driver. Leaves the current folder
+ --- set to the driver store, as GetDriverVersion does.
+ --- @param packages DriverPackage[]
 diff --git a/template/test/light_conformance.lua b/template/test/light_conformance.lua
-index 2230507..7516c4b 100644
+index 0d81117..1bea509 100644
 --- a/template/test/light_conformance.lua
 +++ b/template/test/light_conformance.lua
 @@ -22,6 +22,23 @@ C.RIG_VERSION = Rig.VERSION
@@ -611,6 +754,166 @@ index 086e5c5..6163ff5 100644
  --- @field rest fun(h: LightRigHarness)|nil Sends the proxy command after which the adapter returns a
  ---   LightRest; nil when it never does.
 
+diff --git a/template/test/test_github_updater_write.lua b/template/test/test_github_updater_write.lua
+index 806cabc..a7f900f 100644
+--- a/template/test/test_github_updater_write.lua
++++ b/template/test/test_github_updater_write.lua
+@@ -22,6 +22,7 @@ local http = require("lib.http")
+ local RUNNING = C4:GetDriverFileName()
+ local INSTALLED = "installed payload"
+ local RELEASE = "release payload"
++local NEXT_RELEASE = "next release payload"
+
+ C4.GetDevicesByC4iName = function()
+   return { 1 }
+@@ -36,17 +37,18 @@ updater.getLatestRelease = function()
+   })
+ end
+ local downloadOptions
++local downloaded = RELEASE
+ http.get = function(_, _, _, options)
+   downloadOptions = options
+-  return deferred.new():resolve({ body = RELEASE })
++  return deferred.new():resolve({ body = downloaded })
+ end
+
+ local root = ShimFiles("C4Z_ROOT")
++root[RUNNING] = INSTALLED
+ local realFileWrite = C4.FileWrite
+
+ --- Run updateAll over the installed drivers and report what it did.
+ local function update(filenames)
+-  root[RUNNING] = INSTALLED
+   local tcp = F.captureTcpClient()
+   local result = {}
+   updater:updateAll("finitelabs/example", filenames, false, false):next(function(updated)
+@@ -71,9 +73,20 @@ T.truthy(
+   tonumber(Select(downloadOptions, "maxBytes") or 0) >= 16 * 1024 * 1024
+ )
+
+-T.section("a failed write is put back and not sent")
++T.section("persistent write failure leaves the installed archive intact")
++root[RUNNING] = INSTALLED
++C4.FileWrite = function()
++  return -1
++end
++result = update({ RUNNING })
++T.truthy("updateAll rejects", result.err)
++T.eq("nothing is sent to Director", result.sent, 0)
++T.eq("the installed file is intact", root[RUNNING], INSTALLED)
++T.eq("the failed staging file is removed", root[RUNNING .. ".pending"], nil)
++
++T.section("a failed backup stops the update before replacing the installed archive")
+ C4.FileWrite = function(self, fh, count, data)
+-  if data == RELEASE then
++  if data == INSTALLED then
+     return -1
+   end
+   return realFileWrite(self, fh, count, data)
+@@ -81,19 +94,100 @@ end
+ result = update({ RUNNING })
+ T.truthy("updateAll rejects", result.err)
+ T.eq("nothing is sent to Director", result.sent, 0)
+-T.eq("the installed file is put back", root[RUNNING], INSTALLED)
++T.eq("the installed file is intact", root[RUNNING], INSTALLED)
++T.eq("the failed backup is removed", root[RUNNING .. ".previous"], nil)
+
+-T.section("a short write is put back and not sent")
++T.section("a short write to the installed archive is rolled back")
++local releaseWrites = 0
+ C4.FileWrite = function(self, fh, count, data)
+-  return realFileWrite(self, fh, data == RELEASE and 3 or count, data)
++  if data == RELEASE then
++    releaseWrites = releaseWrites + 1
++    if releaseWrites == 2 then
++      return realFileWrite(self, fh, 3, data)
++    end
++  end
++  return realFileWrite(self, fh, count, data)
+ end
+ result = update({ RUNNING })
+ T.truthy("updateAll rejects", result.err)
+ T.eq("nothing is sent to Director", result.sent, 0)
+ T.eq("the installed file is put back", root[RUNNING], INSTALLED)
++T.eq("the backup is removed after verified rollback", root[RUNNING .. ".previous"], nil)
++
++T.section("a failed rollback keeps the backup available for retry")
++local writes = 0
++C4.FileWrite = function(self, fh, count, data)
++  writes = writes + 1
++  if writes >= 3 then
++    error("controller cannot write to the installed path")
++  end
++  return realFileWrite(self, fh, count, data)
++end
++result = update({ RUNNING })
++local retained = "could not restore " .. RUNNING .. "; the previous package is saved as " .. RUNNING .. ".previous"
++T.eq("the refusal identifies the retained file", result.err, retained)
++T.eq("nothing is sent to Director", result.sent, 0)
++T.eq("the previous archive is still recoverable", root[RUNNING .. ".previous"], INSTALLED)
++
++C4.FileWrite = function()
++  return -1
++end
++result = update({ RUNNING })
++T.eq("a further failure still names the verified backup", result.err, retained)
++T.eq("the retry keeps the original backup", root[RUNNING .. ".previous"], INSTALLED)
++C4.FileWrite = realFileWrite
++result = update({ RUNNING })
++T.eq("a healthy retry installs the release", root[RUNNING], RELEASE)
++T.eq("the backup is removed after verified replacement", root[RUNNING .. ".previous"], nil)
++T.eq("it is sent to Director", result.sent, 1)
++
++local function leaveCompletedBackup()
++  root[RUNNING] = INSTALLED
++  local delete = C4.FileDelete
++  C4.FileDelete = function(self, name)
++    if name == RUNNING .. ".previous" then
++      return false
++    end
++    return delete(self, name)
++  end
++  local applied = update({ RUNNING })
++  C4.FileDelete = delete
++  T.eq("the replacement is sent to Director", applied.sent, 1)
++  T.eq("the live archive was replaced", root[RUNNING], RELEASE)
++  T.eq("cleanup left the original backup", root[RUNNING .. ".previous"], INSTALLED)
++  T.eq("the staged bytes still identify the completed replacement", root[RUNNING .. ".pending"], RELEASE)
++end
++
++T.section("a same-release retry clears a backup left by a completed replacement")
++leaveCompletedBackup()
++result = update({ RUNNING })
++T.eq("the installed archive stays in place", root[RUNNING], RELEASE)
++T.eq("the stale backup is removed", root[RUNNING .. ".previous"], nil)
++T.eq("the completed replacement's stage is also removed", root[RUNNING .. ".pending"], nil)
++T.eq("Director is still asked to use the archive", result.sent, 1)
++
++T.section("a later failed replacement restores the immediately previous release")
++leaveCompletedBackup()
++downloaded = NEXT_RELEASE
++releaseWrites = 0
++C4.FileWrite = function(self, fh, count, data)
++  if data == NEXT_RELEASE then
++    releaseWrites = releaseWrites + 1
++    if releaseWrites == 2 then
++      return -1
++    end
++  end
++  return realFileWrite(self, fh, count, data)
++end
++result = update({ RUNNING })
+ C4.FileWrite = realFileWrite
++T.truthy("the subsequent update is refused", result.err)
++T.eq("the subsequent update is not sent to Director", result.sent, 0)
++T.eq("rollback restores the most recently installed release", root[RUNNING], RELEASE)
++T.eq("verified rollback removes the backup", root[RUNNING .. ".previous"], nil)
+
+ T.section("a failed download writes nothing")
++root[RUNNING] = INSTALLED
+ local COMPANION = "example_companion.c4z"
+ updater.getLatestRelease = function()
+   return deferred.new():resolve({
 diff --git a/template/tools/globals.py b/template/tools/globals.py
 index 8b3ee3e..9b2ae9f 100755
 --- a/template/tools/globals.py
@@ -834,15 +1137,15 @@ index 393adcb..d237555 100644
  --- @param b number|nil
  --- @param tolerance number|nil
 diff --git a/tests/light/test_contract.lua b/tests/light/test_contract.lua
-index d9b071a..6bd7b64 100644
+index 9442b51..b7915fa 100644
 --- a/tests/light/test_contract.lua
 +++ b/tests/light/test_contract.lua
 @@ -1,7 +1,7 @@
  local T = require("testlib")
  local Types = require("lib.light.types")
 
--local CONTRACT = { api = 1, hash = 1332581566 }
-+local CONTRACT = { api = 1, hash = 83124602 }
+-local CONTRACT = { api = 2, hash = 1879333237 }
++local CONTRACT = { api = 2, hash = 437141817 }
 
  --- @return string
  local function source()
@@ -908,7 +1211,7 @@ index 2f5d2c8..39a8fd9 100644
 +
  T.finish()
 diff --git a/tests/light/test_light_group.lua b/tests/light/test_light_group.lua
-index 0cceb3e..5b26cca 100644
+index 868589a..8398682 100644
 --- a/tests/light/test_light_group.lua
 +++ b/tests/light/test_light_group.lua
 @@ -63,7 +63,8 @@ local function member(level, o)

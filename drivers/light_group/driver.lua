@@ -29,6 +29,7 @@ local driverFilenames = require("lib.driver-filenames")
 local githubUpdater = require("lib.github-updater")
 --#endif
 
+local Page = require("lib.ui.page")
 local pageParams = require("lib.ui.page-params")
 local tabProperties = require("lib.ui.tab-properties")
 local constants = require("constants")
@@ -151,21 +152,12 @@ local function pushGroup()
     known = cycle.known(),
     read = cycle.readAt(),
   }
-  C4:SendDataToUI("GROUP_DATA", { payload = JSON:encode(snapshot) })
+  Page.send("GROUP_DATA", snapshot)
 end
 
-function UIR._GET_CONFIG()
-  C4:SendDataToUI("CONFIG_DATA", { properties = JSON:encode(tabProperties:list()) })
-  pushGroup()
-end
+tabProperties:serve()
 
-function UIR._SET_PROPERTY(tParams)
-  local params = pageParams(tParams)
-  local err = tabProperties:set(params.property, params.value)
-  if err then
-    C4:SendDataToUI("PROPERTY_ERROR", { payload = JSON:encode({ property = params.property, error = err }) })
-  end
-end
+UIR._GET_GROUP = pushGroup
 
 --- The tab's picker: the lights checked.
 function UIR.SET_LIGHTS(tParams)
@@ -210,7 +202,7 @@ function UIR.RUN_ACTION(tParams)
     group.sync()
   elseif action == "test" then
     group.probe(function(line)
-      C4:SendDataToUI("TEST_LINE", { line = line })
+      Page.send("TEST_LINE", { line = line })
     end)
   end
 end
@@ -440,7 +432,10 @@ function OnDriverLateInit()
   readLights()
   light:start()
   -- A change made in Composer's Properties tab reaches the open Settings tab.
-  tabProperties:follow(UIR._GET_CONFIG)
+  tabProperties:follow(function()
+    UIR._GET_PROPERTIES()
+    pushGroup()
+  end)
   --#ifdef DRIVERCENTRAL
   drivercentral:startGate(function(licensed)
     if not licensed then
