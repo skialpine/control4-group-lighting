@@ -151,4 +151,10 @@ replay({
   finishAt = 5500,
   level = 28,
 })
+replay({
+  name = "A corrective Off that expires during the feedback delay is discarded",
+  contradiction = true,
+  lateAt = 3250,
+  level = 28,
+})
 T.finish()
