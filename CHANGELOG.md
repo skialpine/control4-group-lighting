@@ -34,8 +34,8 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 ### Fixed
 
 - Verify updater writes before replacing an installed driver package. Restore
-  the previous package on failure, or keep a verified backup if restoration also
-  fails.
+  the most recently installed package on failure, or retain its verified backup
+  if restoration also fails.
 
 ## v2026112101-beta.1 - 2026-11-21
 

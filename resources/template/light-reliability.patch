@@ -409,10 +409,10 @@ index 0065080..189a0fb 100644
      call: call,
      follow: follow,
 diff --git a/template/src/lib/utils.lua b/template/src/lib/utils.lua
-index 585889c..1aeca44 100644
+index 585889c..4baf6a4 100644
 --- a/template/src/lib/utils.lua
 +++ b/template/src/lib/utils.lua
-@@ -129,19 +129,54 @@ function GetDriverVersion(filename)
+@@ -129,23 +129,85 @@ function GetDriverVersion(filename)
    return Select(ParseXml(FileRead("driver.xml")) or {}, "devicedata", "version") or nil
  end
 
@@ -426,55 +426,107 @@ index 585889c..1aeca44 100644
 +  return ok and verified
 +end
 +
-+--- Replaces a package in the current FileSetDir folder. Keep a verified copy of
-+--- the installed package on disk while FileWrite deletes and recreates it.
++--- Remove the backup first. Until it is gone, keep the staged bytes to identify a completed replacement.
++local function clearReplacement(backup, pending)
++  if C4:FileExists(backup) then
++    C4:FileDelete(backup)
++    if C4:FileExists(backup) then
++      return false
++    end
++  end
++  C4:FileDelete(pending)
++  return true
++end
++
++local function restorePackage(filename, backup, previous)
++  if type(previous) ~= "string" or previous == "" or not writeAndVerify(filename, previous) then
++    error(string.format("could not restore %s; the previous package is saved as %s", filename, backup), 0)
++  end
++end
++
++--- Replaces a package in the current FileSetDir folder. Keep the staged package
++--- and the verified backup until the replacement or its rollback is verified.
  --- @param filename string
  --- @param contents string
++--- @param current string
  --- @return boolean written Whether the file now holds `contents`.
- local function replaceFile(filename, contents)
+-local function replaceFile(filename, contents)
 -  local previous = C4:FileExists(filename) and FileRead(filename) or nil
 -  FileWrite(filename, contents, true)
 -  -- The vendored FileWrite returns nothing, so only reading the file back shows a failed write.
 -  if FileRead(filename) == contents then
++local function replaceFile(filename, contents, current)
 +  local pending = filename .. ".pending"
-+  local staged = writeAndVerify(pending, contents)
-+  C4:FileDelete(pending)
-+  if not staged then
-+    return false
-+  end
-+
 +  local backup = filename .. ".previous"
-+  -- A retry must keep the backup from before the failed replacement.
-+  local source = C4:FileExists(backup) and backup or filename
-+  local previous
-+  if C4:FileExists(source) then
-+    previous = FileRead(source)
-+    if type(previous) ~= "string" or previous == "" then
-+      error(string.format("could not read %s before replacing %s", source, filename), 0)
++
++  if C4:FileExists(backup) then
++    -- The staged bytes identify a replacement that completed before cleanup.
++    local completed = type(current) == "string" and current ~= "" and current == FileRead(pending)
++    if not completed then
++      local previous = FileRead(backup)
++      if type(current) ~= "string" or current == "" or current ~= previous then
++        restorePackage(filename, backup, previous)
++        current = previous
++      end
 +    end
-+    if source ~= backup and not writeAndVerify(backup, previous) then
-+      C4:FileDelete(backup)
++    if not clearReplacement(backup, pending) and current ~= contents then
 +      return false
 +    end
 +  end
-+
-+  if writeAndVerify(filename, contents) then
-+    if previous then
-+      C4:FileDelete(backup)
-+    end
++  -- An earlier invocation may have written the package without updating the project.
++  if current == contents then
      return true
    end
 -  if previous ~= nil then
 -    FileWrite(filename, previous, true)
-+  if previous then
-+    if not writeAndVerify(filename, previous) then
-+      error(string.format("could not restore %s; the previous package is saved as %s", filename, backup), 0)
-+    end
-+    C4:FileDelete(backup)
-   else
-     C4:FileDelete(filename)
+-  else
+-    C4:FileDelete(filename)
++
++  local hasCurrent = C4:FileExists(filename)
++  if hasCurrent and (type(current) ~= "string" or current == "") then
++    error(string.format("could not read %s before replacing it", filename), 0)
    end
-@@ -230,8 +265,9 @@ end
+-  return false
++  if not writeAndVerify(pending, contents) then
++    C4:FileDelete(pending)
++    return false
++  end
++  if hasCurrent and not writeAndVerify(backup, current) then
++    clearReplacement(backup, pending)
++    return false
++  end
++
++  local updated = writeAndVerify(filename, contents)
++  if not updated then
++    if hasCurrent then
++      restorePackage(filename, backup, current)
++    else
++      C4:FileDelete(filename)
++    end
++  end
++  clearReplacement(backup, pending)
++  return updated
+ end
+
+ --- The request that asks Director to update every driver of a file in the project to the copy in the driver store.
+@@ -214,11 +276,11 @@ local function writePackages(packages)
+     if body ~= nil then
+       UnlockC4ZRoot()
+       C4:FileSetDir("C4Z_ROOT")
+-      -- The file can already match if an earlier install wrote it but Director's update was lost.
+-      if FileRead(package.name) ~= body then
+-        if not replaceFile(package.name, body) then
+-          error(string.format("failed to write %s", package.name), 0)
+-        end
++      local current = FileRead(package.name)
++      if not replaceFile(package.name, body, current) then
++        error(string.format("failed to write %s", package.name), 0)
++      end
++      if current ~= body then
+         log:info("Put %s in the controller's driver store", package.name)
+       end
+       table.insert(written, package.name)
+@@ -230,8 +292,9 @@ end
  --- Installs drivers the same way an update in Composer does. Each package is written to the controller's driver store,
  --- then Director is asked (on port 5020) to update the project's devices that use each file. A package with no body is
  --- the copy this driver carries in its own package. It is installed only when the store doesn't have it, or when the
@@ -703,10 +755,26 @@ index 086e5c5..6163ff5 100644
  ---   LightRest; nil when it never does.
 
 diff --git a/template/test/test_github_updater_write.lua b/template/test/test_github_updater_write.lua
-index 806cabc..07bfb7b 100644
+index 806cabc..a7f900f 100644
 --- a/template/test/test_github_updater_write.lua
 +++ b/template/test/test_github_updater_write.lua
-@@ -42,11 +42,11 @@ http.get = function(_, _, _, options)
+@@ -22,6 +22,7 @@ local http = require("lib.http")
+ local RUNNING = C4:GetDriverFileName()
+ local INSTALLED = "installed payload"
+ local RELEASE = "release payload"
++local NEXT_RELEASE = "next release payload"
+
+ C4.GetDevicesByC4iName = function()
+   return { 1 }
+@@ -36,17 +37,18 @@ updater.getLatestRelease = function()
+   })
+ end
+ local downloadOptions
++local downloaded = RELEASE
+ http.get = function(_, _, _, options)
+   downloadOptions = options
+-  return deferred.new():resolve({ body = RELEASE })
++  return deferred.new():resolve({ body = downloaded })
  end
 
  local root = ShimFiles("C4Z_ROOT")
@@ -719,7 +787,7 @@ index 806cabc..07bfb7b 100644
    local tcp = F.captureTcpClient()
    local result = {}
    updater:updateAll("finitelabs/example", filenames, false, false):next(function(updated)
-@@ -71,9 +71,20 @@ T.truthy(
+@@ -71,9 +73,20 @@ T.truthy(
    tonumber(Select(downloadOptions, "maxBytes") or 0) >= 16 * 1024 * 1024
  )
 
@@ -742,7 +810,7 @@ index 806cabc..07bfb7b 100644
      return -1
    end
    return realFileWrite(self, fh, count, data)
-@@ -81,19 +92,60 @@ end
+@@ -81,19 +94,100 @@ end
  result = update({ RUNNING })
  T.truthy("updateAll rejects", result.err)
  T.eq("nothing is sent to Director", result.sent, 0)
@@ -784,22 +852,62 @@ index 806cabc..07bfb7b 100644
 +T.eq("nothing is sent to Director", result.sent, 0)
 +T.eq("the previous archive is still recoverable", root[RUNNING .. ".previous"], INSTALLED)
 +
-+writes = 0
-+C4.FileWrite = function(self, fh, count, data)
-+  writes = writes + 1
-+  if writes >= 2 then
-+    return -1
-+  end
-+  return realFileWrite(self, fh, count, data)
++C4.FileWrite = function()
++  return -1
 +end
 +result = update({ RUNNING })
 +T.eq("a further failure still names the verified backup", result.err, retained)
 +T.eq("the retry keeps the original backup", root[RUNNING .. ".previous"], INSTALLED)
- C4.FileWrite = realFileWrite
++C4.FileWrite = realFileWrite
 +result = update({ RUNNING })
 +T.eq("a healthy retry installs the release", root[RUNNING], RELEASE)
 +T.eq("the backup is removed after verified replacement", root[RUNNING .. ".previous"], nil)
 +T.eq("it is sent to Director", result.sent, 1)
++
++local function leaveCompletedBackup()
++  root[RUNNING] = INSTALLED
++  local delete = C4.FileDelete
++  C4.FileDelete = function(self, name)
++    if name == RUNNING .. ".previous" then
++      return false
++    end
++    return delete(self, name)
++  end
++  local applied = update({ RUNNING })
++  C4.FileDelete = delete
++  T.eq("the replacement is sent to Director", applied.sent, 1)
++  T.eq("the live archive was replaced", root[RUNNING], RELEASE)
++  T.eq("cleanup left the original backup", root[RUNNING .. ".previous"], INSTALLED)
++  T.eq("the staged bytes still identify the completed replacement", root[RUNNING .. ".pending"], RELEASE)
++end
++
++T.section("a same-release retry clears a backup left by a completed replacement")
++leaveCompletedBackup()
++result = update({ RUNNING })
++T.eq("the installed archive stays in place", root[RUNNING], RELEASE)
++T.eq("the stale backup is removed", root[RUNNING .. ".previous"], nil)
++T.eq("the completed replacement's stage is also removed", root[RUNNING .. ".pending"], nil)
++T.eq("Director is still asked to use the archive", result.sent, 1)
++
++T.section("a later failed replacement restores the immediately previous release")
++leaveCompletedBackup()
++downloaded = NEXT_RELEASE
++releaseWrites = 0
++C4.FileWrite = function(self, fh, count, data)
++  if data == NEXT_RELEASE then
++    releaseWrites = releaseWrites + 1
++    if releaseWrites == 2 then
++      return -1
++    end
++  end
++  return realFileWrite(self, fh, count, data)
++end
++result = update({ RUNNING })
+ C4.FileWrite = realFileWrite
++T.truthy("the subsequent update is refused", result.err)
++T.eq("the subsequent update is not sent to Director", result.sent, 0)
++T.eq("rollback restores the most recently installed release", root[RUNNING], RELEASE)
++T.eq("verified rollback removes the backup", root[RUNNING .. ".previous"], nil)
 
  T.section("a failed download writes nothing")
 +root[RUNNING] = INSTALLED

@@ -138,49 +138,76 @@ local function writeAndVerify(filename, contents)
   return ok and verified
 end
 
---- Replaces a package in the current FileSetDir folder. Keep a verified copy of
---- the installed package on disk while FileWrite deletes and recreates it.
---- @param filename string
---- @param contents string
---- @return boolean written Whether the file now holds `contents`.
-local function replaceFile(filename, contents)
-  local pending = filename .. ".pending"
-  local staged = writeAndVerify(pending, contents)
-  C4:FileDelete(pending)
-  if not staged then
-    return false
-  end
-
-  local backup = filename .. ".previous"
-  -- A retry must keep the backup from before the failed replacement.
-  local source = C4:FileExists(backup) and backup or filename
-  local previous
-  if C4:FileExists(source) then
-    previous = FileRead(source)
-    if type(previous) ~= "string" or previous == "" then
-      error(string.format("could not read %s before replacing %s", source, filename), 0)
-    end
-    if source ~= backup and not writeAndVerify(backup, previous) then
-      C4:FileDelete(backup)
+--- Remove the backup first. Until it is gone, keep the staged bytes to identify a completed replacement.
+local function clearReplacement(backup, pending)
+  if C4:FileExists(backup) then
+    C4:FileDelete(backup)
+    if C4:FileExists(backup) then
       return false
     end
   end
+  C4:FileDelete(pending)
+  return true
+end
 
-  if writeAndVerify(filename, contents) then
-    if previous then
-      C4:FileDelete(backup)
+local function restorePackage(filename, backup, previous)
+  if type(previous) ~= "string" or previous == "" or not writeAndVerify(filename, previous) then
+    error(string.format("could not restore %s; the previous package is saved as %s", filename, backup), 0)
+  end
+end
+
+--- Replaces a package in the current FileSetDir folder. Keep the staged package
+--- and the verified backup until the replacement or its rollback is verified.
+--- @param filename string
+--- @param contents string
+--- @param current string
+--- @return boolean written Whether the file now holds `contents`.
+local function replaceFile(filename, contents, current)
+  local pending = filename .. ".pending"
+  local backup = filename .. ".previous"
+
+  if C4:FileExists(backup) then
+    -- The staged bytes identify a replacement that completed before cleanup.
+    local completed = type(current) == "string" and current ~= "" and current == FileRead(pending)
+    if not completed then
+      local previous = FileRead(backup)
+      if type(current) ~= "string" or current == "" or current ~= previous then
+        restorePackage(filename, backup, previous)
+        current = previous
+      end
     end
+    if not clearReplacement(backup, pending) and current ~= contents then
+      return false
+    end
+  end
+  -- An earlier invocation may have written the package without updating the project.
+  if current == contents then
     return true
   end
-  if previous then
-    if not writeAndVerify(filename, previous) then
-      error(string.format("could not restore %s; the previous package is saved as %s", filename, backup), 0)
-    end
-    C4:FileDelete(backup)
-  else
-    C4:FileDelete(filename)
+
+  local hasCurrent = C4:FileExists(filename)
+  if hasCurrent and (type(current) ~= "string" or current == "") then
+    error(string.format("could not read %s before replacing it", filename), 0)
   end
-  return false
+  if not writeAndVerify(pending, contents) then
+    C4:FileDelete(pending)
+    return false
+  end
+  if hasCurrent and not writeAndVerify(backup, current) then
+    clearReplacement(backup, pending)
+    return false
+  end
+
+  local updated = writeAndVerify(filename, contents)
+  if not updated then
+    if hasCurrent then
+      restorePackage(filename, backup, current)
+    else
+      C4:FileDelete(filename)
+    end
+  end
+  clearReplacement(backup, pending)
+  return updated
 end
 
 --- The request that asks Director to update every driver of a file in the project to the copy in the driver store.
@@ -249,11 +276,11 @@ local function writePackages(packages)
     if body ~= nil then
       UnlockC4ZRoot()
       C4:FileSetDir("C4Z_ROOT")
-      -- The file can already match if an earlier install wrote it but Director's update was lost.
-      if FileRead(package.name) ~= body then
-        if not replaceFile(package.name, body) then
-          error(string.format("failed to write %s", package.name), 0)
-        end
+      local current = FileRead(package.name)
+      if not replaceFile(package.name, body, current) then
+        error(string.format("failed to write %s", package.name), 0)
+      end
+      if current ~= body then
         log:info("Put %s in the controller's driver store", package.name)
       end
       table.insert(written, package.name)

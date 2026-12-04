@@ -22,6 +22,7 @@ local http = require("lib.http")
 local RUNNING = C4:GetDriverFileName()
 local INSTALLED = "installed payload"
 local RELEASE = "release payload"
+local NEXT_RELEASE = "next release payload"
 
 C4.GetDevicesByC4iName = function()
   return { 1 }
@@ -36,9 +37,10 @@ updater.getLatestRelease = function()
   })
 end
 local downloadOptions
+local downloaded = RELEASE
 http.get = function(_, _, _, options)
   downloadOptions = options
-  return deferred.new():resolve({ body = RELEASE })
+  return deferred.new():resolve({ body = downloaded })
 end
 
 local root = ShimFiles("C4Z_ROOT")
@@ -127,13 +129,8 @@ T.eq("the refusal identifies the retained file", result.err, retained)
 T.eq("nothing is sent to Director", result.sent, 0)
 T.eq("the previous archive is still recoverable", root[RUNNING .. ".previous"], INSTALLED)
 
-writes = 0
-C4.FileWrite = function(self, fh, count, data)
-  writes = writes + 1
-  if writes >= 2 then
-    return -1
-  end
-  return realFileWrite(self, fh, count, data)
+C4.FileWrite = function()
+  return -1
 end
 result = update({ RUNNING })
 T.eq("a further failure still names the verified backup", result.err, retained)
@@ -143,6 +140,51 @@ result = update({ RUNNING })
 T.eq("a healthy retry installs the release", root[RUNNING], RELEASE)
 T.eq("the backup is removed after verified replacement", root[RUNNING .. ".previous"], nil)
 T.eq("it is sent to Director", result.sent, 1)
+
+local function leaveCompletedBackup()
+  root[RUNNING] = INSTALLED
+  local delete = C4.FileDelete
+  C4.FileDelete = function(self, name)
+    if name == RUNNING .. ".previous" then
+      return false
+    end
+    return delete(self, name)
+  end
+  local applied = update({ RUNNING })
+  C4.FileDelete = delete
+  T.eq("the replacement is sent to Director", applied.sent, 1)
+  T.eq("the live archive was replaced", root[RUNNING], RELEASE)
+  T.eq("cleanup left the original backup", root[RUNNING .. ".previous"], INSTALLED)
+  T.eq("the staged bytes still identify the completed replacement", root[RUNNING .. ".pending"], RELEASE)
+end
+
+T.section("a same-release retry clears a backup left by a completed replacement")
+leaveCompletedBackup()
+result = update({ RUNNING })
+T.eq("the installed archive stays in place", root[RUNNING], RELEASE)
+T.eq("the stale backup is removed", root[RUNNING .. ".previous"], nil)
+T.eq("the completed replacement's stage is also removed", root[RUNNING .. ".pending"], nil)
+T.eq("Director is still asked to use the archive", result.sent, 1)
+
+T.section("a later failed replacement restores the immediately previous release")
+leaveCompletedBackup()
+downloaded = NEXT_RELEASE
+releaseWrites = 0
+C4.FileWrite = function(self, fh, count, data)
+  if data == NEXT_RELEASE then
+    releaseWrites = releaseWrites + 1
+    if releaseWrites == 2 then
+      return -1
+    end
+  end
+  return realFileWrite(self, fh, count, data)
+end
+result = update({ RUNNING })
+C4.FileWrite = realFileWrite
+T.truthy("the subsequent update is refused", result.err)
+T.eq("the subsequent update is not sent to Director", result.sent, 0)
+T.eq("rollback restores the most recently installed release", root[RUNNING], RELEASE)
+T.eq("verified rollback removes the backup", root[RUNNING .. ".previous"], nil)
 
 T.section("a failed download writes nothing")
 root[RUNNING] = INSTALLED
