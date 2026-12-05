@@ -438,6 +438,28 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 - Removed
 -->
 
+## v2026120501 - 2026-12-05
+
+### Fixed
+
+- Keep late Off feedback from turning the other fixtures back on when **Keep
+  Lights In Sync** is enabled. The group continues to show the reported
+  mismatch.
+- Let real brightness changes reach Control4 even when another fixture repeats
+  an unchanged report.
+- Show the result of a manual driver update in Composer even when logging is
+  off.
+
+### Changed
+
+- Record late native Off feedback in the Director log with the fixture ID, fade
+  duration, and timing of the first Off and subsequent brightness reports.
+- Update to shared driver template v0.10.7.
+
+### Removed
+
+- Remove the automatic Off retry introduced in the prereleases.
+
 ## v2026120402 - 2026-12-04
 
 ### Changed
