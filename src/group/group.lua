@@ -39,6 +39,8 @@ local DEFAULT_MAX_KELVIN = 6500
 
 --- Reports from the lights within this of each other are read together.
 local FEEDBACK_DEBOUNCE_MS = 250
+--- Retain late native reports for this long after an Off should have settled.
+local OFF_FEEDBACK_WINDOW_MS = 3000
 local CONTROL_LOG_SIZE = 50
 
 --- @class GroupSettings
@@ -72,6 +74,15 @@ local settings = {
 --- @field groupJoined boolean|nil A protocol join was sent for this connection.
 --- @field groupProtocol boolean|nil Its join was answered with LIGHT_GROUP_STATE.
 --- @field online boolean|nil Connection state reported by a native member.
+--- @field offFeedback GroupOffFeedback|nil
+
+--- @class GroupOffFeedback
+--- @field sentAt integer
+--- @field rate number
+--- @field settledAt number
+--- @field firstOffMs number|nil
+--- @field lastLoggedLevel number|nil
+--- @field reportsLeft integer
 
 --- @type Member[]
 local members = {}
@@ -105,6 +116,47 @@ local commandSequence = 0
 local active = true
 local displayed -- the shared engine's UI snapshot; independent of cached member feedback
 local recordFeedback
+
+--- Record contradictory feedback in Director even when the driver's Log Mode is Off.
+local function observeOffFeedback(member, level)
+  local off = member.offFeedback
+  if not off or level == nil then
+    return
+  end
+  local now = C4:GetTime()
+  if now > off.settledAt + OFF_FEEDBACK_WINDOW_MS then
+    member.offFeedback = nil
+    return
+  end
+  local elapsed = now - off.sentAt
+  if level == 0 and off.firstOffMs == nil then
+    off.firstOffMs = elapsed
+  end
+  local first = off.lastLoggedLevel == nil
+  if first and (level == 0 or now < off.settledAt) then
+    return
+  end
+  if off.reportsLeft == 0 or level == off.lastLoggedLevel then
+    return
+  end
+  off.lastLoggedLevel = level
+  off.reportsLeft = off.reportsLeft - 1
+  pcall(
+    C4.ErrorLog,
+    C4,
+    string.format(
+      "[Light Group Off Feedback] group=%d member=%d original=%d elapsed_ms=%d event=%s level=%d initial_rate_ms=%d first_off_report_ms=%s",
+      C4:GetDeviceID(),
+      member.id,
+      member.lastLevelCommand,
+      elapsed,
+      first and "contradiction" or "member_report",
+      level,
+      off.rate,
+      off.firstOffMs or "-"
+    )
+  )
+end
 
 ---------------------------------------------------------------------------
 -- Helpers
@@ -255,6 +307,7 @@ local function readLevel(member, value)
   if level then
     member.level = math.max(0, math.min(100, math.floor(level + 0.5)))
     recordFeedback(member, "level", { LEVEL = member.level })
+    return member.level
   end
 end
 
@@ -621,11 +674,19 @@ local function dispatch(entry)
   if level then
     member.lastLevelCommand = entry.sequence
   end
+  local watchOff = command == "LIGHT_GROUP_COMMAND" and params.KIND == "off"
+  if watchOff then
+    local now, rate = C4:GetTime(), tonumber(params.RATE) or 0
+    member.offFeedback = { sentAt = now, rate = rate, settledAt = now + rate + settings.feedbackDelay, reportsLeft = 5 }
+  end
   record(member, command, params, "send", entry.sequence)
   local target = command == "LIGHT_GROUP_COMMAND" and member.protocolId or member.id
   local ok, err = pcall(SendToDevice, target, command, params)
   if not ok then
     member.lastLevelCommand, member.lastColorCommand = priorLevel, priorColor
+    if watchOff then
+      member.offFeedback = nil
+    end
     record(member, command, { ERROR = tostring(err) }, "failed", entry.sequence)
     log:error("Command #%d to %s [%d] failed: %s", entry.sequence, member.name, target, tostring(err))
     return false
@@ -649,6 +710,11 @@ local function drain()
 end
 
 local function enqueue(member, command, params)
+  local native = command == "LIGHT_GROUP_COMMAND"
+  local kind = (command == "SET_COLOR_TARGET" or (native and params.KIND == "color")) and "color" or "level"
+  if kind == "level" then
+    member.offFeedback = nil
+  end
   commandSequence = commandSequence + 1
   local entry = { member = member, command = command, params = params, sequence = commandSequence }
   record(member, command, params, "requested", entry.sequence)
@@ -657,8 +723,6 @@ local function enqueue(member, command, params)
     return
   end
   -- A newer command of the same kind replaces one still waiting for the same light.
-  local native = command == "LIGHT_GROUP_COMMAND"
-  local kind = (command == "SET_COLOR_TARGET" or (native and params.KIND == "color")) and "color" or "level"
   if native then
     -- Keep the latest queued level and color without losing an earlier combined color when only level changes.
     for i = #queue, 1, -1 do
@@ -864,6 +928,7 @@ function Group.attach(instance)
         if not member.online then
           -- A lost member's report can have an empty level and color. Keep its last real state.
           changedLights[member] = nil
+          member.offFeedback = nil
           if followed == member then
             followed = nil
           end
@@ -873,10 +938,15 @@ function Group.attach(instance)
           return
         end
         local before = showing(member)
+        local level
         if toboolean(Select(params, "ON")) then
-          readLevel(member, Select(params, "LEVEL"))
+          level = readLevel(member, Select(params, "LEVEL"))
         else
+          if member.level ~= 0 then
+            recordFeedback(member, "level", { ON = false, LEVEL = 0 })
+          end
           member.level = 0
+          level = 0
         end
         local x, y = tonumber(Select(params, "X")), tonumber(Select(params, "Y"))
         if x and y then
@@ -886,6 +956,7 @@ function Group.attach(instance)
             Select(params, "KELVIN")
           )
         end
+        observeOffFeedback(member, level)
         if wasOnline == false then
           feedbackChanged = true
           scheduleFeedback()
@@ -988,6 +1059,7 @@ function Group.setMembers(devices)
   members = now
   -- Install the complete list before joins: a compatible member may answer synchronously.
   for _, member in ipairs(members) do
+    member.offFeedback = nil
     if not member.groupJoined then
       -- Native commands belong to the protocol driver; feedback variables belong to the selected proxy.
       local ok, devices = pcall(C4.GetDevices, C4, { DeviceIds = tostring(member.id) })
@@ -1032,6 +1104,7 @@ function Group.stop()
   end
   queue, spacing, changedLights, followed = {}, false, {}, nil
   for _, member in ipairs(members) do
+    member.offFeedback = nil
     unwatch(member)
   end
 end

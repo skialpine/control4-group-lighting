@@ -306,6 +306,10 @@ Prints each light in the group to the Lua tab: what it can do and what it shows.
 Prints up to 50 recent control and feedback entries, followed by the light
 engine’s diagnostic state.
 
+When a compatible light reports a nonzero level after its Off fade and feedback
+delay have elapsed, Director logs `[Light Group Off Feedback]` even with **Log
+Mode** set to Off. Include those entries when reporting a light that stayed on.
+
 #### Sync Lights
 
 Sends every light the group's level and color again.
