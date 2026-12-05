@@ -140,6 +140,7 @@ local replayed, replayError = xpcall(function()
   end
   local scope = project:load(7101, { 801, 802, 803, 804, 805 })
   local group = scope.env.require("group.group")
+  group.configure({ keepSync = true })
   local directorLog = {}
   function scope.env.C4:ErrorLog(message)
     directorLog[#directorLog + 1] = message
@@ -195,6 +196,7 @@ local replayed, replayError = xpcall(function()
   T.eq("the late level reaches Control4 despite duplicate Off reports", scope.proxy.level, 28)
   T.eq("one member is still reported on", group.status().on, 1)
   T.falsy("the members are out of step", group.status().inSync)
+  T.eq("late Off feedback leaves the other fixtures dark with Keep Lights In Sync", project.members[801].level, 0)
   T.eq("reporting the mismatch does not resend Off", offCommands, 1)
   T.eq("only the contradictory fixture is logged", #directorLog, 1)
   T.contains("Director records the fixture and original command", directorLog[1], "group=7101 member=802 original=")
@@ -209,6 +211,18 @@ local replayed, replayError = xpcall(function()
   T.eq("the last member's Off reaches Control4", scope.proxy.level, 0)
   T.truthy("all members are back in step", group.status().inSync)
   T.contains("Director records the later Off report", directorLog[2], "event=member_report level=0")
+
+  project.clock.run(3500)
+  project.members[802].level = 28
+  project:setOnline(802, true)
+  project.clock.run(500)
+  T.eq(
+    "an individual On after the observation window still takes the other fixtures with it",
+    project.members[801].level,
+    28
+  )
+  T.truthy("the group is back in step after following the fixture", group.status().inSync)
+  T.eq("the later individual On produces no Off diagnostics", #directorLog, 2)
 end, debug.traceback)
 project:done()
 T.check("the delayed Off replay completed", replayed, replayError)

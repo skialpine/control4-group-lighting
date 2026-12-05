@@ -120,12 +120,15 @@ local recordFeedback
 --- Record contradictory feedback in Director even when the driver's Log Mode is Off.
 local function observeOffFeedback(member, level)
   local off = member.offFeedback
-  if not off or level == nil then
+  if not off then
     return
   end
   local now = C4:GetTime()
   if now > off.settledAt + OFF_FEEDBACK_WINDOW_MS then
     member.offFeedback = nil
+    return
+  end
+  if level == nil then
     return
   end
   local elapsed = now - off.sentAt
@@ -379,7 +382,8 @@ end
 --- A light reported a level or color.
 --- @param member Member
 --- @param before string What it showed before the report.
-local function reported(member, before)
+--- @param duringOff boolean|nil The native report arrived within the group's Off observation window.
+local function reported(member, before, duringOff)
   if not active then
     return
   end
@@ -389,9 +393,9 @@ local function reported(member, before)
     return
   end
   feedbackChanged = feedbackChanged or now ~= before
-  -- A report while the lights settle is the group's own command taking effect, but for the light the others are
-  -- following: it may still be moving.
-  if member.watched and now ~= before and (C4:GetTime() >= busyUntil or member == followed) then
+  -- Native Off reports can arrive late. Reconcile what the group shows without making the other lights follow
+  -- that member. For a light the others already follow, its further changes still count while they settle.
+  if not duringOff and member.watched and now ~= before and (C4:GetTime() >= busyUntil or member == followed) then
     changedLights[member] = true
   end
   scheduleFeedback()
@@ -961,7 +965,7 @@ function Group.attach(instance)
           feedbackChanged = true
           scheduleFeedback()
         else
-          reported(member, before)
+          reported(member, before, member.offFeedback ~= nil)
         end
         return
       end
