@@ -16,7 +16,6 @@ local log = require("lib.logging")
 local Aggregate = require("group.aggregate")
 local Caps = require("lib.light.caps")
 local Range = require("lib.light.range")
-local Redact = require("lib.redact")
 
 local light -- attached by the driver after Light.new
 
@@ -40,8 +39,6 @@ local DEFAULT_MAX_KELVIN = 6500
 
 --- Reports from the lights within this of each other are read together.
 local FEEDBACK_DEBOUNCE_MS = 250
---- Observe late native reports for this long after the commanded level should have settled.
-local LEVEL_RECOVERY_WINDOW_MS = 3000
 local CONTROL_LOG_SIZE = 50
 
 --- @class GroupSettings
@@ -75,23 +72,6 @@ local settings = {
 --- @field groupJoined boolean|nil A protocol join was sent for this connection.
 --- @field groupProtocol boolean|nil Its join was answered with LIGHT_GROUP_STATE.
 --- @field online boolean|nil Connection state reported by a native member.
---- @field levelRecovery GroupLevelRecovery|nil
-
---- @class GroupLevelRecovery
---- @field target number
---- @field sequence integer
---- @field sentAt number
---- @field rate number
---- @field settledAt number
---- @field expiresAt number
---- @field firstTargetMs number|nil
---- @field retryScheduled boolean|nil
---- @field contradictionLogged boolean|nil
---- @field retryFinished boolean|nil
---- @field retrySequence integer|nil
---- @field reportUntil number|nil
---- @field lastReport number|nil
---- @field reportCount integer
 
 --- @type Member[]
 local members = {}
@@ -125,47 +105,6 @@ local commandSequence = 0
 local active = true
 local displayed -- the shared engine's UI snapshot; independent of cached member feedback
 local recordFeedback
-
---- An anomaly goes straight to Director's log, independently of the temporary Log Mode.
-local function logLevelRecovery(member, recovery, event)
-  pcall(
-    C4.ErrorLog,
-    C4,
-    string.format(
-      "[Light Group %s Recovery] group=%d member=%d original=%d elapsed_ms=%d %s",
-      recovery.target == 0 and "Off" or "On",
-      C4:GetDeviceID(),
-      member.id,
-      recovery.sequence,
-      C4:GetTime() - recovery.sentAt,
-      event
-    )
-  )
-end
-
-local function finishRetry(member, recovery, outcome)
-  if not recovery.retryFinished then
-    recovery.retryFinished = true
-    logLevelRecovery(member, recovery, outcome)
-  end
-end
-
-local function atRecoveryTarget(recovery, level)
-  return level ~= nil
-    and (level > 0) == (recovery.target > 0)
-    and math.abs(level - recovery.target) <= Aggregate.LEVEL_TOLERANCE
-end
-
-local function clearLevelRecovery(member, reason)
-  local recovery = member.levelRecovery
-  if recovery and recovery.retryScheduled then
-    CancelTimer("GroupLevelRecovery" .. member.id)
-    if recovery.contradictionLogged and not recovery.retrySequence then
-      finishRetry(member, recovery, "event=retry_skipped reason=" .. reason)
-    end
-  end
-  member.levelRecovery = nil
-end
 
 ---------------------------------------------------------------------------
 -- Helpers
@@ -387,8 +326,7 @@ end
 --- A light reported a level or color.
 --- @param member Member
 --- @param before string What it showed before the report.
---- @param recoveringLevel boolean|nil This is a native report associated with a recent group command.
-local function reported(member, before, recoveringLevel)
+local function reported(member, before)
   if not active then
     return
   end
@@ -400,7 +338,7 @@ local function reported(member, before, recoveringLevel)
   feedbackChanged = feedbackChanged or now ~= before
   -- A report while the lights settle is the group's own command taking effect, but for the light the others are
   -- following: it may still be moving.
-  if not recoveringLevel and member.watched and now ~= before and (C4:GetTime() >= busyUntil or member == followed) then
+  if member.watched and now ~= before and (C4:GetTime() >= busyUntil or member == followed) then
     changedLights[member] = true
   end
   scheduleFeedback()
@@ -674,25 +612,8 @@ end
 
 local function dispatch(entry)
   local member, command, params = entry.member, entry.command, entry.params
-  if
-    entry.retry
-    and (member.levelRecovery ~= entry.retry or member.online == false or C4:GetTime() > entry.retry.expiresAt)
-  then
-    finishRetry(member, entry.retry, "event=retry_skipped reason=expired")
-    record(member, command, {}, "superseded", entry.sequence)
-    return false
-  end
-  if entry.retry and entry.retry.target > 0 and atRecoveryTarget(entry.retry, member.level) then
-    finishRetry(member, entry.retry, "event=retry_skipped reason=target_reported")
-    record(member, command, {}, "superseded", entry.sequence)
-    return false
-  end
   local color = command == "SET_COLOR_TARGET" or (command == "LIGHT_GROUP_COMMAND" and params.X ~= nil)
   local level = command ~= "SET_COLOR_TARGET" and not (command == "LIGHT_GROUP_COMMAND" and params.KIND == "color")
-  local recoveryTarget = not entry.retry
-      and command == "LIGHT_GROUP_COMMAND"
-      and (params.KIND == "off" and 0 or entry.onTarget)
-    or nil
   local priorLevel, priorColor = member.lastLevelCommand, member.lastColorCommand
   if color then
     member.lastColorCommand = entry.sequence
@@ -700,41 +621,11 @@ local function dispatch(entry)
   if level then
     member.lastLevelCommand = entry.sequence
   end
-  if recoveryTarget then
-    local now, rate = C4:GetTime(), tonumber(params.RATE) or 0
-    local settledAt = now + rate + settings.feedbackDelay
-    member.levelRecovery = {
-      target = recoveryTarget,
-      sequence = entry.sequence,
-      sentAt = now,
-      rate = rate,
-      settledAt = settledAt,
-      expiresAt = settledAt + LEVEL_RECOVERY_WINDOW_MS,
-      reportCount = 0,
-    }
-  elseif entry.retry then
-    entry.retry.retrySequence = entry.sequence
-    entry.retry.reportUntil = C4:GetTime() + LEVEL_RECOVERY_WINDOW_MS
-    entry.retry.lastReport = nil
-    entry.retry.reportCount = 0
-  end
   record(member, command, params, "send", entry.sequence)
   local target = command == "LIGHT_GROUP_COMMAND" and member.protocolId or member.id
   local ok, err = pcall(SendToDevice, target, command, params)
-  if entry.retry then
-    local outcome = ok and "retry_handed_off" or "retry_handoff_failed"
-    local detail = ""
-    if not ok then
-      local reason = Redact.text(tostring(err)):gsub("%c", " "):sub(1, 160)
-      detail = string.format(" error=%q", reason)
-    end
-    finishRetry(member, entry.retry, string.format("event=%s retry=%d rate_ms=0%s", outcome, entry.sequence, detail))
-  end
   if not ok then
     member.lastLevelCommand, member.lastColorCommand = priorLevel, priorColor
-    if recoveryTarget then
-      clearLevelRecovery(member, "initial_handoff_failed")
-    end
     record(member, command, { ERROR = tostring(err) }, "failed", entry.sequence)
     log:error("Command #%d to %s [%d] failed: %s", entry.sequence, member.name, target, tostring(err))
     return false
@@ -757,27 +648,17 @@ local function drain()
   SetTimer("GroupQueue", settings.commandDelay, drain)
 end
 
-local function enqueue(member, command, params, retry, onTarget)
-  local native = command == "LIGHT_GROUP_COMMAND"
-  local kind = (command == "SET_COLOR_TARGET" or (native and params.KIND == "color")) and "color" or "level"
-  if kind == "level" and not retry then
-    clearLevelRecovery(member, "new_level_command")
-  end
+local function enqueue(member, command, params)
   commandSequence = commandSequence + 1
-  local entry = {
-    member = member,
-    command = command,
-    params = params,
-    sequence = commandSequence,
-    retry = retry,
-    onTarget = onTarget,
-  }
+  local entry = { member = member, command = command, params = params, sequence = commandSequence }
   record(member, command, params, "requested", entry.sequence)
   if settings.commandDelay <= 0 then
     dispatch(entry)
     return
   end
   -- A newer command of the same kind replaces one still waiting for the same light.
+  local native = command == "LIGHT_GROUP_COMMAND"
+  local kind = (command == "SET_COLOR_TARGET" or (native and params.KIND == "color")) and "color" or "level"
   if native then
     -- Keep the latest queued level and color without losing an earlier combined color when only level changes.
     for i = #queue, 1, -1 do
@@ -810,94 +691,6 @@ local function enqueue(member, command, params, retry, onTarget)
   if not spacing then
     drain()
   end
-end
-
---- An Off contradiction survives a later Off echo. For On, look for a target
---- echo followed by a partial level, and give the member time to catch up.
-local function observeLevelRecovery(member, level)
-  local recovery = member.levelRecovery
-  if not recovery then
-    return false
-  end
-  local now = C4:GetTime()
-  if
-    recovery.contradictionLogged
-    and level ~= nil
-    and level ~= recovery.lastReport
-    and recovery.reportCount < 4
-    and now <= (recovery.reportUntil or recovery.expiresAt)
-  then
-    recovery.lastReport = level
-    recovery.reportCount = recovery.reportCount + 1
-    logLevelRecovery(
-      member,
-      recovery,
-      string.format("event=member_report level=%g retry=%s", level, recovery.retrySequence or "-")
-    )
-  end
-  if now > recovery.expiresAt then
-    return false
-  end
-  local off = recovery.target == 0
-  if not off and level == 0 and recovery.firstTargetMs then
-    -- A member that has reported On can be turned off independently.
-    clearLevelRecovery(member, "member_off")
-    return false
-  end
-  local matches = atRecoveryTarget(recovery, level)
-  if matches and not recovery.firstTargetMs then
-    recovery.firstTargetMs = now - recovery.sentAt
-  end
-  local eligible = off and now >= recovery.settledAt or not off and recovery.firstTargetMs and level and level > 0
-  if level and not matches and eligible and not recovery.retryScheduled then
-    recovery.retryScheduled = true
-    if off then
-      recovery.contradictionLogged = true
-      recovery.lastReport = level
-      logLevelRecovery(
-        member,
-        recovery,
-        string.format(
-          "event=contradiction level=%g initial_rate_ms=%d first_off_report_ms=%s",
-          level,
-          recovery.rate,
-          recovery.firstTargetMs or "-"
-        )
-      )
-    end
-    local wait = off and FEEDBACK_DEBOUNCE_MS or math.max(FEEDBACK_DEBOUNCE_MS, recovery.settledAt - now)
-    SetTimer("GroupLevelRecovery" .. member.id, wait, function()
-      if not active or member.levelRecovery ~= recovery or member.online == false then
-        return
-      end
-      if not off then
-        if atRecoveryTarget(recovery, member.level) then
-          recovery.retryScheduled = false
-          return
-        end
-        recovery.contradictionLogged = true
-        recovery.lastReport = member.level
-        logLevelRecovery(
-          member,
-          recovery,
-          string.format(
-            "event=contradiction level=%g initial_rate_ms=%d target=%g first_target_report_ms=%s",
-            member.level,
-            recovery.rate,
-            recovery.target,
-            recovery.firstTargetMs or "-"
-          )
-        )
-      end
-      enqueue(member, "LIGHT_GROUP_COMMAND", {
-        GROUP_ID = tostring(C4:GetDeviceID()),
-        KIND = off and "off" or "level",
-        LEVEL = tostring(recovery.target),
-        RATE = "0",
-      }, recovery)
-    end)
-  end
-  return off or recovery.retryScheduled
 end
 
 local function colorParams(member, color)
@@ -977,7 +770,7 @@ local function sendLevel(member, level, rate, plainOn)
 end
 
 --- A confirmed template member accepts the final brightness and mapped color together.
-local function sendCombined(member, level, color, rate, onTarget)
+local function sendCombined(member, level, color, rate)
   local mapped = color and colorParams(member, color) or nil
   if level == nil and not mapped then
     return
@@ -1001,7 +794,7 @@ local function sendCombined(member, level, color, rate, onTarget)
     end
     member.colorBusyUntil = C4:GetTime() + rate + settings.feedbackDelay
   end
-  enqueue(member, "LIGHT_GROUP_COMMAND", params, nil, onTarget)
+  enqueue(member, "LIGHT_GROUP_COMMAND", params)
 end
 
 --- One command from the shared engine, translated to each member's Light V2 transport.
@@ -1028,9 +821,7 @@ local function send(cmd, except)
         memberColor = cmd.color
       end
       if member.groupProtocol and not plainOn then
-        local wasOff = member.level == 0 or (member.level == nil and not wasOn)
-        local onTarget = wasOff and member.dimmable ~= false and level and level > 0 and level or nil
-        sendCombined(member, level, memberColor, rate, onTarget)
+        sendCombined(member, level, memberColor, rate)
       else
         if memberColor then
           sendColor(member, memberColor, (member.level or 0) > 0 and wasOn and rate or 0, level ~= nil and rate > 0)
@@ -1073,7 +864,6 @@ function Group.attach(instance)
         if not member.online then
           -- A lost member's report can have an empty level and color. Keep its last real state.
           changedLights[member] = nil
-          clearLevelRecovery(member, "offline")
           if followed == member then
             followed = nil
           end
@@ -1083,13 +873,10 @@ function Group.attach(instance)
           return
         end
         local before = showing(member)
-        local level
         if toboolean(Select(params, "ON")) then
-          level = tofinite(Select(params, "LEVEL"))
-          readLevel(member, level)
+          readLevel(member, Select(params, "LEVEL"))
         else
           member.level = 0
-          level = 0
         end
         local x, y = tonumber(Select(params, "X")), tonumber(Select(params, "Y"))
         if x and y then
@@ -1099,12 +886,11 @@ function Group.attach(instance)
             Select(params, "KELVIN")
           )
         end
-        local recoveringLevel = observeLevelRecovery(member, level)
         if wasOnline == false then
           feedbackChanged = true
           scheduleFeedback()
         else
-          reported(member, before, recoveringLevel)
+          reported(member, before)
         end
         return
       end
@@ -1196,14 +982,12 @@ function Group.setMembers(devices)
     now[#now + 1] = member
   end
   for _, member in pairs(kept) do
-    clearLevelRecovery(member, "removed")
     leave(member)
     unwatch(member)
   end
   members = now
   -- Install the complete list before joins: a compatible member may answer synchronously.
   for _, member in ipairs(members) do
-    clearLevelRecovery(member, "members_changed")
     if not member.groupJoined then
       -- Native commands belong to the protocol driver; feedback variables belong to the selected proxy.
       local ok, devices = pcall(C4.GetDevices, C4, { DeviceIds = tostring(member.id) })
@@ -1248,7 +1032,6 @@ function Group.stop()
   end
   queue, spacing, changedLights, followed = {}, false, {}, nil
   for _, member in ipairs(members) do
-    clearLevelRecovery(member, "driver_stopped")
     unwatch(member)
   end
 end

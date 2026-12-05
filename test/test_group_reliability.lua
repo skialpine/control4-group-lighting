@@ -146,8 +146,10 @@ local replayed, replayError = xpcall(function()
   project.clock.run(3000)
 
   local send, delayedOff = project.send, nil
+  local offCommands = 0
   function project:send(from, id, command, params)
     if id == 1802 and command == "LIGHT_GROUP_COMMAND" and params.KIND == "off" then
+      offCommands = offCommands + 1
       delayedOff = function()
         send(self, from, id, command, params)
       end
@@ -187,6 +189,7 @@ local replayed, replayError = xpcall(function()
   T.eq("the late level reaches Control4 despite duplicate Off reports", scope.proxy.level, 28)
   T.eq("one member is still reported on", group.status().on, 1)
   T.falsy("the members are out of step", group.status().inSync)
+  T.eq("reporting the mismatch does not resend Off", offCommands, 1)
 
   assert(delayedOff)()
   project.clock.run(500)
