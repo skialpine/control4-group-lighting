@@ -812,8 +812,8 @@ local function enqueue(member, command, params, retry, onTarget)
   end
 end
 
---- An Off contradiction survives a later Off echo. For On, allow a late ramp to finish
---- and retry only if the member still reports a different brightness.
+--- An Off contradiction survives a later Off echo. For On, look for a target
+--- echo followed by a partial level, and give the member time to catch up.
 local function observeLevelRecovery(member, level)
   local recovery = member.levelRecovery
   if not recovery then
@@ -839,11 +839,17 @@ local function observeLevelRecovery(member, level)
     return false
   end
   local off = recovery.target == 0
+  if not off and level == 0 and recovery.firstTargetMs then
+    -- A member that has reported On can be turned off independently.
+    clearLevelRecovery(member, "member_off")
+    return false
+  end
   local matches = atRecoveryTarget(recovery, level)
   if matches and not recovery.firstTargetMs then
     recovery.firstTargetMs = now - recovery.sentAt
   end
-  if level and not matches and (not off or now >= recovery.settledAt) and not recovery.retryScheduled then
+  local eligible = off and now >= recovery.settledAt or not off and recovery.firstTargetMs and level and level > 0
+  if level and not matches and eligible and not recovery.retryScheduled then
     recovery.retryScheduled = true
     if off then
       recovery.contradictionLogged = true
@@ -1007,7 +1013,6 @@ local function send(cmd, except)
   local wasOn = vstate.on
   local level = cmd.setsLevel and (cmd.on and Range.percent(cmd.level) or 0) or nil
   local plainOn = level and level > 0 and not abilities()
-  local onTarget = not wasOn and level and level > 0 and level or nil
   vstate.on, vstate.level = cmd.on, cmd.level
   if cmd.color then
     vstate.color = cmd.color
@@ -1023,7 +1028,9 @@ local function send(cmd, except)
         memberColor = cmd.color
       end
       if member.groupProtocol and not plainOn then
-        sendCombined(member, level, memberColor, rate, member.dimmable ~= false and onTarget or nil)
+        local wasOff = member.level == 0 or (member.level == nil and not wasOn)
+        local onTarget = wasOff and member.dimmable ~= false and level and level > 0 and level or nil
+        sendCombined(member, level, memberColor, rate, onTarget)
       else
         if memberColor then
           sendColor(member, memberColor, (member.level or 0) > 0 and wasOn and rate or 0, level ~= nil and rate > 0)

@@ -18,8 +18,14 @@ local function replay(name, options)
     T.eq("driver logging is disabled", scope.env.Properties["Log Mode"], "Off")
     project.clock.run(3000)
     local group = scope.env.require("group.group")
-    group.configure({ feedbackDelay = options.feedbackDelay or 250, keepSync = true })
+    group.configure({ feedbackDelay = options.feedbackDelay or 250, keepSync = options.keepSync ~= false })
     scope.proxy:send("SET_CLICK_RATE_UP", { RATE = 150 })
+    if options.otherOn then
+      project.members[OTHER].level = 100
+      project:setOnline(OTHER, true)
+      project.clock.run(1000)
+      T.eq("the group is already on with one fixture off", group.status().on, 1)
+    end
     local start = project.clock.now()
     local function tick(elapsed)
       project.clock.run(start + elapsed - project.clock.now())
@@ -58,10 +64,10 @@ local function replay(name, options)
     local target = tonumber(firstOn.LEVEL)
     T.eq("the requested On target is 100 percent", target, 100)
     tick(19)
-    report(target) -- The target echo arrives before the fixture's subsequent state.
+    report(options.firstReport or target)
     tick(1059)
     if not options.normalOn then
-      report(54)
+      report(options.lateReport or 54)
     end
     if options.recoveryReport then
       tick(1150)
@@ -69,6 +75,9 @@ local function replay(name, options)
     elseif options.newOff then
       tick(1150)
       scope.proxy:link(302, "DO_CLICK")
+    elseif options.memberOff then
+      tick(1150)
+      report(0)
     end
     if options.dropRetry then
       tick(1600)
@@ -79,9 +88,12 @@ local function replay(name, options)
     tick(2600)
 
     T.eq("only the lagging fixture can receive one immediate retry", retries, options.expectedRetries or {})
-    T.eq("the other fixture never follows the lagging one", sendsToOther, 1)
+    T.eq("the other fixture receives the expected level commands", sendsToOther, options.otherSends or 1)
     T.eq("the light ends at the expected level", project.members[FIXTURE].level, options.finalLevel or target)
-    T.eq("group reports its resulting sync state", group.status().inSync, not options.dropRetry)
+    T.eq("group reports its resulting sync state", group.status().inSync, not options.outOfSync)
+    if options.otherLevel then
+      T.eq("the other fixture reflects the expected sync policy", project.members[OTHER].level, options.otherLevel)
+    end
     local log = table.concat(directorLog, "\n")
     if #retries > 0 then
       T.contains("Director records the correction while debug mode is Off", log, "[Light Group On Recovery]")
@@ -101,14 +113,44 @@ end
 
 replay("Ordinary On requires no retry", { normalOn = true })
 replay("Late partial On persists", { expectedRetries = { { level = 100, rate = 0, at = 1309 } } })
+replay("An off member can recover when the rest of the group is already on", {
+  otherOn = true,
+  keepSync = false,
+  expectedRetries = { { level = 100, rate = 0, at = 1309 } },
+})
 replay("Late full brightness arrives before the retry", { recoveryReport = true })
 replay("A newer wall Off cancels pending On recovery", { newOff = true, finalLevel = 0 })
+replay("A fixture limited to 70 percent reports no contradiction", {
+  firstReport = 70,
+  normalOn = true,
+  finalLevel = 70,
+  outOfSync = true,
+})
+replay("An individual level change without a target echo still follows the sync policy", {
+  firstReport = 70,
+  finalLevel = 54,
+  otherLevel = 54,
+  otherSends = 2,
+})
+replay("A fixture's own Off is preserved after the On target echo", {
+  lateReport = 0,
+  keepSync = false,
+  finalLevel = 0,
+  otherLevel = 100,
+  outOfSync = true,
+})
+replay("A fixture's own Off cancels a pending retry and propagates with Keep Lights In Sync", {
+  memberOff = true,
+  finalLevel = 0,
+  otherLevel = 0,
+})
 replay("Early contradiction waits for the configured settling delay", {
   feedbackDelay = 1500,
   expectedRetries = { { level = 100, rate = 0, at = 1650 } },
 })
 replay("A dropped retry does not send a loop or claim sync", {
   dropRetry = true,
+  outOfSync = true,
   finalLevel = 55,
   expectedRetries = { { level = 100, rate = 0, at = 1309 } },
 })
