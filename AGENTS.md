@@ -34,6 +34,9 @@
   than every existing release. Run
   `python3 tools/release_version.py tag-version <tag> --check-history` for the
   current version scheme.
+- Verify that the pinned template's workflow accepts the tag format before
+  pushing. If the pinned version cannot build tags that match existing
+  installations, wait for a tagged template with that support.
 - Use a suffixed tag for a release candidate and verify the packaged driver on
   CORE5 before pushing a stable tag. Use a higher numeric version for stable.
   The stock release workflow publishes an unsuffixed tag as stable.
