@@ -494,11 +494,10 @@ function Proxy:percent()
   return math.floor(c.from + (c.to - c.from) * p + 0.5)
 end
 
---- Where Director shows the light heading (Brightness Target Percent).
+--- Where the proxy shows the light heading: CHANGING's target, else the level told.
 --- @return number|nil
 function Proxy:target()
-  local variable = self.vars["1110"]
-  return variable and tonumber(variable.value)
+  return self.changing and self.changing.to or self.level
 end
 
 --- Send the light a proxy command on the proxy binding.

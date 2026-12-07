@@ -3,7 +3,6 @@
 // "<!-- #embed ../../../../src/lib/ui/page.js -->", then any component it uses (variables.js, expressions.js) the same
 // way. Everything is on one object, Kit, so a page's own function of the same name never replaces the kit's.
 //   Kit.connectDriver(options)        pushes from the driver, by command, each one object; the live-link banner
-//   Kit.request(method, path, body)  authenticated controller JSON; rejects HTTP, network and decode errors
 //   Kit.sendCommand(command, params)  a command to the driver's UIR handlers
 //   Kit.call(command, params, answer, ms)  a command, then its answer push: the push's object, or null in time
 //   Kit.follow(itemId)                another item on the same link: its pushes, commands and calls
@@ -84,25 +83,17 @@ var Kit = (function () {
   }
   // #endif
 
-  // An authenticated controller request for a custom tab. Errors reject so a failed read cannot silently
-  // replace saved data with an empty result. Credentials stay in the header on this controller's origin.
-  function request(method, path, body) {
-    if (!apiHost || typeof path !== "string" || path.charAt(0) !== "/" || path.indexOf("//") === 0) {
-      return Promise.reject(new Error("A controller request needs a controller and a relative path"));
-    }
-    var opts = { method: method, headers: { Authorization: "Bearer " + apiToken, "Content-Type": "application/json" } };
-    if (body !== undefined) opts.body = JSON.stringify(body);
-    return fetch(apiOrigin() + path, opts).then(function (r) {
-      if (r.ok === false) throw new Error("Controller request failed: HTTP " + r.status);
-      return r.status === 204 ? null : r.json();
-    });
-  }
-
   function api(method, path, body) {
-    return request(method, path, body).catch(function (e) {
-      console.error("API error:", method, path, e);
-      return null;
-    });
+    var opts = { method: method, headers: { Authorization: "Bearer " + apiToken, "Content-Type": "application/json" } };
+    if (body) opts.body = JSON.stringify(body);
+    return fetch(apiOrigin() + path, opts)
+      .then(function (r) {
+        return r.json();
+      })
+      .catch(function (e) {
+        console.error("API error:", method, path, e);
+        return null;
+      });
   }
 
   // UTF-8, since btoa takes only Latin-1, broken by a newline every 76 characters: the broker's cost grows with the
@@ -664,7 +655,6 @@ var Kit = (function () {
     str: str,
     esc: esc,
     ago: ago,
-    request: request,
     sendCommand: sendCommand,
     call: call,
     follow: follow,

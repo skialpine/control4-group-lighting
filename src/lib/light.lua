@@ -260,9 +260,6 @@ end
 --- One device state.
 --- @param report LightReport
 function Light:report(report)
-  if self.started == nil then
-    return
-  end
   local why = unfit(report)
   if why then
     log:error("Light:report: the report is dropped: %s", why)
@@ -301,38 +298,6 @@ function Light:lost()
   self:_tellGroups()
 end
 
---- A detached, read-only diagnostic snapshot. Reading it sends no commands and changes no deadlines.
-function Light:diagnostics()
-  local pending = {}
-  for aspect, window in pairs(self.ledger and self.ledger.windows or {}) do
-    pending[aspect] = {
-      kind = window.kind,
-      deadlineMs = window.deadline,
-      reportsHeard = window.heard,
-      refreshAsked = window.asked,
-      commands = #window.sent,
-    }
-  end
-  return {
-    atMs = C4:GetTime(),
-    started = self.started == true,
-    online = self.online,
-    queuedReports = #self.waiting,
-    capabilityErrors = TableDeepCopy(self.capErrors),
-    state = self.motion and TableDeepCopy(self.motion:view()),
-    pending = pending,
-  }
-end
-
---- End this Lua instance without talking to a proxy or device being unloaded. nil distinguishes a stopped
---- instance from one not started yet, whose reports must wait for start().
-function Light:stop()
-  self.started, self.online, self.waiting = nil, false, {}
-  if self.profile then
-    self:_endRun()
-  end
-end
-
 --- Reset Driver: end the run, tell offline until the next report, ask the device.
 function Light:reset()
   if not self:_load() then
@@ -351,9 +316,6 @@ end
 --- A motion command from the proxy. The proxy hears an answer for what it asked, even when nothing changes.
 --- @param intent LightIntent
 function Light:command(intent)
-  if not self:_load() then
-    return
-  end
   self.proxy:taken(intent)
   self:_followUp(self:_move(intent))
 end

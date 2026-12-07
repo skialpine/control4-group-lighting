@@ -456,7 +456,6 @@ local function stopDriver()
     CancelTimer(name)
   end
   group.stop()
-  light:stop()
 end
 
 function OnDriverDestroyed()
@@ -677,7 +676,6 @@ function EC.Display_Control_Log()
   log:trace("EC.Display_Control_Log()")
   local lines = group.controlLog()
   print(#lines == 0 and "No commands sent yet" or table.concat(lines, "\n"))
-  print("Light engine: " .. JSON:encode(light:diagnostics()))
 end
 
 function EC.Test_Light_Commands()

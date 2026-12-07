@@ -24,13 +24,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
-      # Release tags and driver packages must share the committed numeric revision.
+      # The updater compares a .c4z's version with its release tag, so a tag build
+      # stamps the tag's date (make's DRIVER_VERSION), not the runner's UTC date.
       - name: Driver version from tag
         if: github.ref_type == 'tag'
-        run: python3 tools/release_version.py tag-version "$GITHUB_REF_NAME" --check-history >> "$GITHUB_ENV"
+        run: python3 tools/package.py tag-version "$GITHUB_REF_NAME" >> "$GITHUB_ENV"
 
       - name: Setup Lua
         uses: leafo/gh-actions-lua@v12
@@ -91,6 +90,7 @@ jobs:
 
       - name: Verify the build
         run: make verify
+
 
       # A public repo's Actions storage is free, so a PR build keeps 3 days and the rest 14, the most the organization allows.
       # A repo with no driver yet builds nothing to upload, and one that narrows DISTRIBUTIONS in Makefile.local

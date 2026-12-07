@@ -1288,10 +1288,7 @@ function Group.snapshot()
   local dims, color, cct = abilities()
   local lo, hi = kelvinRange()
   local shown = vColor()
-  if displayed and displayed.color then
-    local c = displayed.color
-    shown = { x = c.x, y = c.y, mode = c.mode == "cct" and COLOR_MODE_CCT or COLOR_MODE_FULL, kelvin = c.kelvin }
-  end
+  local kelvin = displayed and displayed.kelvin or shown and shown.kelvin
   local lights = {}
   for _, member in ipairs(members) do
     lights[#lights + 1] = {
@@ -1319,9 +1316,9 @@ function Group.snapshot()
     on = status.on,
     inSync = status.inSync,
     level = seeded and vLevel() or nil,
-    kelvin = shown and shown.kelvin and math.floor(shown.kelvin + 0.5) or nil,
-    x = shown and not shown.kelvin and shown.x or nil,
-    y = shown and not shown.kelvin and shown.y or nil,
+    kelvin = kelvin and math.floor(kelvin + 0.5) or nil,
+    x = shown and not kelvin and shown.x or nil,
+    y = shown and not kelvin and shown.y or nil,
     dims = dims,
     color = color,
     cct = cct,

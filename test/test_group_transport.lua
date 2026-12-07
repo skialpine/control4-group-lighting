@@ -39,6 +39,67 @@ for _, native in ipairs({ false, true }) do
   end)
 end
 
+local fades = {
+  { name = "Default On", preset = 1, target = 55 },
+  { name = "Previous On", preset = 10, target = 37, start = 37 },
+  { name = "Off", preset = 2, target = 0 },
+  { name = "Custom", preset = 3, target = 42 },
+  { name = "Direct ramp", target = 55 },
+}
+for _, native in ipairs({ false, true }) do
+  local transport = native and "Native" or "Generic"
+  for _, fade in ipairs(fades) do
+    T.section(transport .. " group: " .. fade.name .. " shows its numeric target during the fade")
+    run(native, function(h)
+      local proxy = h.proxy
+      proxy:send("SET_LEVEL", { LEVEL = fade.start or 75 })
+      h.clock.run(3000)
+      if fade.target > 0 then
+        proxy:send("DYNAMIC_OFF")
+        h.clock.run(3000)
+      end
+      proxy:mark()
+      if fade.preset then
+        proxy:send("SET_BRIGHTNESS_TARGET", {
+          LIGHT_BRIGHTNESS_TARGET = fade.target,
+          LIGHT_BRIGHTNESS_TARGET_PRESET_ID = fade.preset,
+          RATE = 750,
+        })
+      else
+        proxy:send("RAMP_TO_LEVEL", { LEVEL = fade.target, TIME = 750 })
+      end
+      local samples = {}
+      for _ = 1, 7 do
+        h.clock.run(100)
+        local variable = proxy.vars["1110"]
+        samples[#samples + 1] = variable and tonumber(variable.value) or -1
+      end
+      local target = fade.target
+      T.eq("Director's brightness target stays numeric throughout the fade", samples, {
+        target,
+        target,
+        target,
+        target,
+        target,
+        target,
+        target,
+      })
+      local changing = proxy:last("LIGHT_BRIGHTNESS_CHANGING") or {}
+      T.eq("in-progress feedback carries the target and rate", {
+        level = changing.LIGHT_BRIGHTNESS_TARGET,
+        rate = changing.RATE,
+        preset = changing.LIGHT_BRIGHTNESS_TARGET_PRESET_ID,
+      }, { level = target, rate = 750 })
+      h.clock.run(3000)
+      local changed = proxy:last("LIGHT_BRIGHTNESS_CHANGED") or {}
+      T.eq("settled feedback carries the final level and preset", {
+        level = changed.LIGHT_BRIGHTNESS_CURRENT,
+        preset = changed.LIGHT_BRIGHTNESS_CURRENT_PRESET_ID,
+      }, { level = target, preset = fade.preset })
+    end)
+  end
+end
+
 T.section("Native feedback keeps its absolute brightness scale")
 run(true, function(h)
   local group = require("group.group")

@@ -336,8 +336,7 @@ Prints each light in the group to the Lua tab: what it can do and what it shows.
 
 #### Display Control Log
 
-Prints up to 50 recent control and feedback entries, followed by the light
-engine’s diagnostic state.
+Prints up to 50 recent control and feedback entries.
 
 When a compatible light reports a nonzero level after its Off fade and feedback
 delay have elapsed, Director logs `[Light Group Off Feedback]` even with **Log

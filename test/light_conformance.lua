@@ -22,23 +22,6 @@ C.RIG_VERSION = Rig.VERSION
 -- What the cases running installed and have not put back.
 local open = {}
 
---- Register a simulated group alongside the devices already installed by the rig.
-local function registerGroup(id)
-  local getDevices = C4.GetDevices
-  function C4:GetDevices(filter, ...)
-    local devices = getDevices(self, filter, ...)
-    for requested in (filter and filter.DeviceIds or ""):gmatch("[^,]+") do
-      if tonumber(requested) == id then
-        devices[id] = { deviceName = "Test Group" }
-      end
-    end
-    return devices
-  end
-  open[#open + 1] = function()
-    C4.GetDevices = getDevices
-  end
-end
-
 --- @param a {x: number, y: number}|nil
 --- @param b {x: number, y: number}|nil
 --- @return boolean
@@ -205,11 +188,10 @@ end
 --- @param state LightValues|nil Where the device starts.
 --- @param variables table<integer, string>|nil What the proxy's variables hold, as after a restart.
 --- @param setup string|nil GET_SETUP's answer in place of the rig's.
---- @param newLight string|nil GET_SETUP's answer before color capabilities are told.
 --- @return LightRigHarness
-local function fresh(rig, state, variables, setup, newLight)
+local function fresh(rig, state, variables, setup)
   local clock = F.virtualClock()
-  local proxy = P.install(clock, { setup = setup or rig.setup, variables = variables, newLight = newLight })
+  local proxy = P.install(clock, { setup = setup or rig.setup, variables = variables })
   local errors = {}
   local logError = log.error
   log.error = function(self, fmt, ...)
@@ -426,67 +408,6 @@ function C.run(T, rig)
       T.eq(name .. ": the next off keeps Previous On at 50", p.previousOn, 50)
       finish(h)
     end)
-
-    T.section(name .. ": a brightness fade shows the numeric target and names the preset when settled")
-    for _, fade in ipairs({
-      { name = "Default On", preset = 1, target = 55 },
-      { name = "Previous On", preset = 10, target = 37, start = 37 },
-      { name = "Off", preset = 2, target = 0 },
-      { name = "Custom", preset = 3, target = 42 },
-      { name = "Direct ramp", target = 55 },
-    }) do
-      C.case(T, name, function()
-        local h = fresh(rig)
-        local p = h.proxy
-        p:send("SET_LEVEL", { LEVEL = fade.start or 75 })
-        h.clock.run(ms)
-        if fade.target > 0 then
-          p:send("DYNAMIC_OFF")
-          h.clock.run(ms)
-        end
-        p:mark()
-        if fade.preset then
-          p:send("SET_BRIGHTNESS_TARGET", {
-            LIGHT_BRIGHTNESS_TARGET = fade.target,
-            LIGHT_BRIGHTNESS_TARGET_PRESET_ID = fade.preset,
-            RATE = 750,
-          })
-        else
-          p:send("RAMP_TO_LEVEL", { LEVEL = fade.target, TIME = 750 })
-        end
-        local targets = {}
-        for _ = 1, 7 do
-          h.clock.run(100)
-          targets[#targets + 1] = p:target() or -1
-        end
-        local target = fade.target
-        T.eq(name .. ": " .. fade.name .. " target throughout the fade", targets, {
-          target,
-          target,
-          target,
-          target,
-          target,
-          target,
-          target,
-        })
-        local changing = p:last("LIGHT_BRIGHTNESS_CHANGING") or {}
-        T.eq(name .. ": " .. fade.name .. " in-progress feedback", {
-          level = changing.LIGHT_BRIGHTNESS_TARGET,
-          rate = changing.RATE,
-          preset = changing.LIGHT_BRIGHTNESS_TARGET_PRESET_ID,
-        }, {
-          level = fade.target,
-          rate = 750,
-        })
-        h.clock.run(ms)
-        local changed = p:last("LIGHT_BRIGHTNESS_CHANGED") or {}
-        T.eq(name .. ": " .. fade.name .. " settled feedback", {
-          level = changed.LIGHT_BRIGHTNESS_CURRENT,
-          preset = changed.LIGHT_BRIGHTNESS_CURRENT_PRESET_ID,
-        }, { level = fade.target, preset = fade.preset })
-        finish(h)
-      end)
-    end
   end
 
   if hasColor then
@@ -635,25 +556,6 @@ function C.run(T, rig)
       finish(h)
     end)
 
-    if hasColor then
-      T.section(name .. ": a keypad gets colors learned after capabilities are told")
-      C.case(T, name, function()
-        local h = fresh(rig, nil, nil, P.setupFile("setup-732-new.xml"), "<setup/>")
-        local expectedOn, expectedOff = h.light.settings:buttonColors(0)
-        local colors = h.proxy:toldLink(links.top, "BUTTON_COLORS")
-        T.eq(name .. ": the link was notified when setup learned the colors", #colors, 1)
-        T.check(
-          name .. ": the link has the configured colors",
-          expectedOn ~= nil
-            and expectedOff ~= nil
-            and colors[1] ~= nil
-            and colors[1].ON_COLOR == expectedOn
-            and colors[1].OFF_COLOR == expectedOff
-        )
-        finish(h)
-      end)
-    end
-
     if ramps then
       T.section(name .. ": a link's hold ramps the light while held, and the release holds it there")
       C.case(T, name, function()
@@ -794,7 +696,6 @@ function C.run(T, rig)
       local h = fresh(rig)
       local p = h.proxy
       local handed = {}
-      registerGroup(9001)
       local sendToDevice = C4.SendToDevice
       C4.SendToDevice = function(c4, id, cmd, params, ...)
         handed[#handed + 1] = { id, cmd }
@@ -822,7 +723,6 @@ function C.run(T, rig)
       local h = fresh(rig)
       local p = h.proxy
       local told = {}
-      registerGroup(9002)
       local sendToDevice = C4.SendToDevice
       C4.SendToDevice = function(c4, id, cmd, params, ...)
         if cmd == "LIGHT_GROUP_STATE" then
@@ -1084,31 +984,6 @@ function C.run(T, rig)
       local color = xyOf(h.device.state().color)
       T.check(name .. ": the next On comes on in the held color", sameXY(color, held), T.show(color))
       T.check(name .. ": as the proxy shows", sameXY(shownXY(p.color), held), T.show(p.color))
-      finish(h)
-    end)
-  end
-
-  if rig.reload then
-    T.section(name .. ": an in-place update preserves the proxy, device and saved light settings")
-    C.case(T, name, function()
-      local h = fresh(rig)
-      local p = h.proxy
-      p:send("SET_CLICK_RATE_UP", { RATE = 1234 })
-      p:send("SET_HOLD_RATE_DOWN", { RATE = 4321 })
-      p:send("SET_PRESET_LEVEL", { LEVEL = 75 })
-      p:send("SET_LEVEL", { LEVEL = 60 })
-      h.clock.run(ms)
-      local level = p.level
-      local replacement = rig.reload(h)
-      if replacement then
-        h.device = replacement
-      end
-      h.clock.run(ms)
-      T.check(name .. ": the new instance is online", h.light.online)
-      T.eq(name .. ": the device is left where it was", p.level, level)
-      T.eq(name .. ": click rate survives", h.light.settings:clickRate(true), 1234)
-      T.eq(name .. ": hold rate survives", h.light.settings:holdRate(false), 4321)
-      T.eq(name .. ": Default On survives", h.light.settings:presetLevel(), 75)
       finish(h)
     end)
   end

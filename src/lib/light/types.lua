@@ -156,9 +156,6 @@ Types.API = 2
 
 --- What the proxy shows that a device page may mirror.
 --- @class LightShown
---- @field on boolean|nil The displayed target's power; nil until a level is known.
---- @field level integer|nil The displayed C4 level, its target during a ramp; nil until known.
---- @field color LightColor|nil The displayed color, its target during a fade; nil until known. A fresh copy.
 --- @field kelvin integer|nil The Kelvin the proxy shows; nil in full color or without CCT.
 --- @field minOn integer Min On Level, 1-100.
 --- @field maxOn integer Max On Level, 1-100.
@@ -223,14 +220,6 @@ Types.API = 2
 --   From OnDriverLateInit. Reads the proxy (GET_SETUP, 1001/1110, 1200/1210), tells offline until the
 --   device's first report, and asks refresh() once. Reports given before it are taken then, in order. The
 --   capabilities are told at each connection's first report whatever 6661 lists.
---
--- light:diagnostics()
---   A detached local snapshot of the modeled state, ramp targets and time left, pending feedback deadlines,
---   and queued report count. Reading or editing the snapshot has no effect on the engine. It sends nothing.
---
--- light:stop()
---   From OnDriverDestroyed: end the run and discard queued and later reports without sending proxy or device
---   commands. A new start() can resume it. The adapter still cancels its own transport work and listeners.
 --
 -- light:declare(device)
 --   Each connection, before its first report, and on any change. The same facts do nothing. Capabilities
