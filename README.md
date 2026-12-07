@@ -438,6 +438,17 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 - Removed
 -->
 
+## v2026120701 - 2026-12-07
+
+### Changed
+
+- Use the stock installer and updater from shared driver template v0.10.8.
+- Follow the ESPHome update pattern. The lowest-numbered Light Group checks the
+  selected channel every 30 minutes when automatic updates are enabled.
+- Use normal driver logging for automatic and manual update results. To see the
+  result of **Update Drivers** in Composer's Lua tab, set **Log Mode** to Print
+  and **Log Level** to Info.
+
 ## v2026120501 - 2026-12-05
 
 ### Fixed
