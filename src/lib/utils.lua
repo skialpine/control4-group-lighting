@@ -129,85 +129,23 @@ function GetDriverVersion(filename)
   return Select(ParseXml(FileRead("driver.xml")) or {}, "devicedata", "version") or nil
 end
 
---- FileWrite returns nothing. A short write or an SDK exception must both fail verification.
-local function writeAndVerify(filename, contents)
-  local ok, verified = pcall(function()
-    FileWrite(filename, contents, true)
-    return FileRead(filename) == contents
-  end)
-  return ok and verified
-end
-
---- Remove the backup first. Until it is gone, keep the staged bytes to identify a completed replacement.
-local function clearReplacement(backup, pending)
-  if C4:FileExists(backup) then
-    C4:FileDelete(backup)
-    if C4:FileExists(backup) then
-      return false
-    end
-  end
-  C4:FileDelete(pending)
-  return true
-end
-
-local function restorePackage(filename, backup, previous)
-  if type(previous) ~= "string" or previous == "" or not writeAndVerify(filename, previous) then
-    error(string.format("could not restore %s; the previous package is saved as %s", filename, backup), 0)
-  end
-end
-
---- Replaces a package in the current FileSetDir folder. Keep the staged package
---- and the verified backup until the replacement or its rollback is verified.
+--- Replaces a file in the current FileSetDir folder, and puts its old contents back when the write doesn't take.
 --- @param filename string
 --- @param contents string
---- @param current string
 --- @return boolean written Whether the file now holds `contents`.
-local function replaceFile(filename, contents, current)
-  local pending = filename .. ".pending"
-  local backup = filename .. ".previous"
-
-  if C4:FileExists(backup) then
-    -- The staged bytes identify a replacement that completed before cleanup.
-    local completed = type(current) == "string" and current ~= "" and current == FileRead(pending)
-    if not completed then
-      local previous = FileRead(backup)
-      if type(current) ~= "string" or current == "" or current ~= previous then
-        restorePackage(filename, backup, previous)
-        current = previous
-      end
-    end
-    if not clearReplacement(backup, pending) and current ~= contents then
-      return false
-    end
-  end
-  -- An earlier invocation may have written the package without updating the project.
-  if current == contents then
+local function replaceFile(filename, contents)
+  local previous = C4:FileExists(filename) and FileRead(filename) or nil
+  FileWrite(filename, contents, true)
+  -- The vendored FileWrite returns nothing, so only reading the file back shows a failed write.
+  if FileRead(filename) == contents then
     return true
   end
-
-  local hasCurrent = C4:FileExists(filename)
-  if hasCurrent and (type(current) ~= "string" or current == "") then
-    error(string.format("could not read %s before replacing it", filename), 0)
+  if previous ~= nil then
+    FileWrite(filename, previous, true)
+  else
+    C4:FileDelete(filename)
   end
-  if not writeAndVerify(pending, contents) then
-    C4:FileDelete(pending)
-    return false
-  end
-  if hasCurrent and not writeAndVerify(backup, current) then
-    clearReplacement(backup, pending)
-    return false
-  end
-
-  local updated = writeAndVerify(filename, contents)
-  if not updated then
-    if hasCurrent then
-      restorePackage(filename, backup, current)
-    else
-      C4:FileDelete(filename)
-    end
-  end
-  clearReplacement(backup, pending)
-  return updated
+  return false
 end
 
 --- The request that asks Director to update every driver of a file in the project to the copy in the driver store.
@@ -276,11 +214,11 @@ local function writePackages(packages)
     if body ~= nil then
       UnlockC4ZRoot()
       C4:FileSetDir("C4Z_ROOT")
-      local current = FileRead(package.name)
-      if not replaceFile(package.name, body, current) then
-        error(string.format("failed to write %s", package.name), 0)
-      end
-      if current ~= body then
+      -- The file can already match if an earlier install wrote it but Director's update was lost.
+      if FileRead(package.name) ~= body then
+        if not replaceFile(package.name, body) then
+          error(string.format("failed to write %s", package.name), 0)
+        end
         log:info("Put %s in the controller's driver store", package.name)
       end
       table.insert(written, package.name)
@@ -292,9 +230,8 @@ end
 --- Installs drivers the same way an update in Composer does. Each package is written to the controller's driver store,
 --- then Director is asked (on port 5020) to update the project's devices that use each file. A package with no body is
 --- the copy this driver carries in its own package. It is installed only when the store doesn't have it, or when the
---- project's devices run an older version than this driver. If a replacement fails, the old package is restored or
---- kept under its .previous filename. Nothing is sent to Director if a write fails. Director is asked about one file
---- at a time, because it drops requests still queued on a
+--- project's devices run an older version than this driver. If a write fails, the file keeps its old contents and
+--- nothing is sent to Director. Director is asked about one file at a time, because it drops requests still queued on a
 --- closed socket. This driver's own file goes last, because updating it reloads this driver. Leaves the current folder
 --- set to the driver store, as GetDriverVersion does.
 --- @param packages DriverPackage[]
@@ -467,6 +404,24 @@ function SendUIRequest(id, request, tParams)
   return C4Call("SendUIRequest", id, request, tParams)
 end
 
+local ROOM_C4I_NAME = "roomdevice.c4i"
+
+--- Shows a proxy in the Navigators of one room and hides it in every other.
+--- @param proxyId integer The proxy to show.
+--- @param roomId integer The room to show it in.
+function ShowOnlyInRoom(proxyId, roomId)
+  for key in pairs(C4:GetDevicesByC4iName(ROOM_C4I_NAME) or {}) do
+    local id = tointeger(key)
+    if id then
+      SendToDevice(
+        id,
+        "SET_DEVICE_HIDDEN_STATE",
+        { PROXY_GROUP = "ALL", DEVICE_ID = proxyId, IS_HIDDEN = id ~= roomId }
+      )
+    end
+  end
+end
+
 --- @type LRUCache<string,table<string,ExtendedDeviceDefinition>>
 local devicesCache = LRUCache:new(1000, 180)
 
@@ -493,8 +448,6 @@ end
 --- @field deviceId DeviceId
 --- @field displayName string
 --- @field ignoreRoomName? boolean Whether to ignore the room name prefix for this device.
-
-local ROOM_C4I_NAME = "roomdevice.c4i"
 
 --- Normalizes a C4i name filter so the same set of names is one string, whatever its order or form.
 --- @param c4iNames? string[]|string
