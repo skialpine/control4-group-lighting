@@ -381,17 +381,19 @@ function UpdateDrivers(forceUpdate)
         end
       elseif forceUpdate then
         log:print("No driver update available on the selected channel.")
+      else
+        log:info("No driver updates available")
       end
     end, function(err)
       if forceUpdate then
         log:print("Driver update failed: %s", redact.value(err))
       else
-        log:warn("Driver update failed: %s", err)
+        log:error("An error occurred updating drivers: %s", err)
       end
     end)
 end
 
---- The lowest-numbered Light Group checks for every one of them.
+--- Recompute the update leader so the next Light Group takes over if it is removed.
 local function isUpdateLeader()
   local lowest
   for id in pairs(C4:GetDevicesByC4iName(C4:GetDriverFileName()) or {}) do

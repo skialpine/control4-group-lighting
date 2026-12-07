@@ -43,4 +43,58 @@ local ok, err = xpcall(function()
 end, debug.traceback)
 project:done()
 T.check("manual update replay completed", ok, err)
+
+T.section("Automatic updates follow the lowest-numbered installed instance")
+local autoProject = Project.new()
+local follower = autoProject:load(7102, {})
+local leader = autoProject:load(7101, {})
+local installed = { ["7101"] = "Leader", ["7102"] = "Follower" }
+local calls, messages = {}, {}
+
+for _, instance in ipairs({ follower, leader }) do
+  local auto = instance.env
+  local autoUpdater = auto.require("lib.github-updater")
+  local autoDeferred = auto.require("deferred")
+  local log = auto.require("lib.logging")
+  local getDevices = auto.C4.GetDevicesByC4iName
+  function auto.C4:GetDevicesByC4iName(filename)
+    return filename == self:GetDriverFileName() and installed or getDevices(self, filename)
+  end
+  function autoUpdater:updateAll(_repo, _filenames, includePrereleases, forceUpdate)
+    calls[#calls + 1] = { auto.C4:GetDeviceID(), includePrereleases, forceUpdate }
+    local reply = autoDeferred.new()
+    if instance == leader then
+      return reply:resolve({})
+    end
+    return reply:reject("download failed")
+  end
+  function log:info(message)
+    messages[#messages + 1] = message
+  end
+  function log:error(message, detail)
+    messages[#messages + 1] = string.format(message, detail)
+  end
+end
+
+local interval = 30 * 60 * 1000
+leader.env.Properties["Automatic Updates"] = "Off"
+autoProject.clock.run(interval)
+T.eq("automatic checks honor the leader's disabled setting", calls, {})
+
+leader.env.Properties["Automatic Updates"] = "On"
+leader.env.Properties["Update Channel"] = "Prerelease"
+autoProject.clock.run(interval)
+T.eq("only the leader checks the selected channel without forcing a reinstall", calls, {
+  { 7101, true },
+})
+T.eq("the automatic no-update result is logged", messages[#messages], "No driver updates available")
+
+leader.env.OnDriverDestroyed()
+autoProject.scopes[7101] = nil
+installed["7101"] = nil
+autoProject.clock.run(interval)
+T.eq("the remaining instance takes over on the next tick", calls[2], { 7102, false })
+T.eq("an automatic failure is logged", messages[#messages], "An error occurred updating drivers: download failed")
+T.eq("timer callbacks completed without errors", autoProject.clock.errors, {})
+autoProject:done()
 T.finish()
