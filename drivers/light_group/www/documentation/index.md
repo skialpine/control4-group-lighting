@@ -324,9 +324,9 @@ What holding the cycle's button does.
 #### Update Drivers
 
 Fetches the highest version allowed by **Update Channel**. A manual check can
-reinstall the same version and skips older versions. The Lua tab shows the
-result even when **Log Mode** is Off. Automatic checks run every 30 minutes and
-install only a newer version.
+reinstall the same version and skips older versions. For update results in the
+Lua tab, set **Log Mode** to Print and **Log Level** to Info. Automatic checks
+run every 30 minutes and install only a newer version.
 
 <!-- #endif -->
 

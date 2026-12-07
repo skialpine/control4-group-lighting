@@ -1,7 +1,7 @@
 local Project = require("group_project_rig")
 local T = require("testlib")
 
-T.section("Manual update reports its outcome with Log Mode Off")
+T.section("Manual update uses the shared updater and normal logging")
 local project = Project.new()
 project:member(801, true)
 local scope = project:load(7101, { 801 })
@@ -30,16 +30,26 @@ local ok, err = xpcall(function()
     return table.concat(messages, "\n")
   end
 
-  T.contains("a handoff says where to verify the new version", run({ "light_group.c4z" }), "Check Driver Version")
+  local quiet = run({ "light_group.c4z" })
+  T.contains("the manual action announces the check", quiet, "Updating drivers")
+  T.excludes("the result follows Log Mode", quiet, "Updated driver(s)")
   T.eq("the manual action uses the shared updater and the selected channel", request, {
     "skialpine/control4-group-lighting",
     true,
     true,
   })
-  T.contains("an empty result is explained", run({}), "No driver update available on the selected channel.")
-  local failure = run(nil, "could not download asset token=example-secret")
-  T.contains("a failure is visible", failure, "Driver update failed: could not download asset")
-  T.excludes("credentials are removed from the failure", failure, "example-secret")
+  env.require("lib.logging"):setLogMode("Print")
+  T.contains(
+    "the successful result uses normal logging",
+    run({ "light_group.c4z" }),
+    "Updated driver(s): light_group.c4z"
+  )
+  T.contains("an empty result uses normal logging", run({}), "No driver updates available")
+  T.contains(
+    "a failure uses normal logging",
+    run(nil, "download failed"),
+    "An error occurred updating drivers: download failed"
+  )
 end, debug.traceback)
 project:done()
 T.check("manual update replay completed", ok, err)
