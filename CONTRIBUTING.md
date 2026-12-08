@@ -187,7 +187,7 @@ make check-deps    # Install if needed, then verify .venv matches requirements.t
 make build         # Full build, from clean through zip (see Build Pipeline)
 make build-nodocs  # Build without generating docs
 make verify        # After a build, check what CI checks after one
-make test          # Run the Lua test suite (test/test_*.lua) and tools/test_*.py
+make test          # Run test/test_*.lua, tools/test_*.py and test/*.test.mjs
 make fmt           # Format all code (Lua, Python, Markdown)
 make check         # Assert formatting, docs list spacing, per-build globals, build secrets and conditional sort_order, as CI does
 make clean         # Remove build artifacts and dist/ (including driverpackager)
@@ -443,6 +443,14 @@ next `copier update`.
 `make test` also runs each `tools/test_*.py` with `python3`. These test the
 Python tools in `tools/` with the standard library's `unittest` and need no
 `.venv`.
+
+### Page tests
+
+A repo whose pages have JavaScript of their own can test it with Node's
+`node:test`, in `test/*.test.mjs` files. `make test` runs them all with
+`node --test` after the Lua and tools tests, and a repo with any of them pins
+its Node version in `.node-version`. The Build workflow sets up that version
+before `make test`.
 
 ## Preprocessor Directives
 
