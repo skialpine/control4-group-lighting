@@ -430,36 +430,24 @@ byId("c-list").addEventListener("change", function (e) {
   });
 });
 
-// Composer supplies this page's controller address and session token.
-function readSceneJson(path) {
-  var token = new URLSearchParams(window.location.search).get("apitoken");
-  if (!token) return Promise.reject(new Error("Composer did not supply a session token"));
-  var host = Kit.apiHost;
-  var origin = /^https?:\/\//i.test(host) ? host.replace(/\/$/, "") : "https://" + host;
-  return fetch(origin + path, { headers: { Authorization: "Bearer " + token }, redirect: "error" }).then(function (res) {
-    if (!res.ok) throw new Error("Scene request failed: HTTP " + res.status);
-    return res.json();
-  });
-}
-
 // A driver cannot ask the controller for its scenes, and this page can: every scene, then each one's lights.
 function readScenes() {
   if (!Kit.apiHost || readingScenes) return;
   readingScenes = true;
   renderScenes();
   var agentId = null;
-  readSceneJson("/api/v1/items?query=" + encodeURIComponent('{"type":9}'))
+  Kit.getJson("/api/v1/items?query=" + encodeURIComponent('{"type":9}'))
     .then(function (agents) {
       (Array.isArray(agents) ? agents : []).forEach(function (a) {
         if (a.filename === "control4_agent_adv_lighting.c4i") agentId = a.id;
       });
-      return readSceneJson("/api/v1/agents/advanced_lighting");
+      return Kit.getJson("/api/v1/agents/advanced_lighting");
     })
     .then(function (list) {
       if (!Array.isArray(list)) return null;
       return Promise.all(
         list.map(function (scene) {
-          return readSceneJson("/api/v1/agents/advanced_lighting/" + encodeURIComponent(scene.scene_id)).then(function (detail) {
+          return Kit.getJson("/api/v1/agents/advanced_lighting/" + encodeURIComponent(scene.scene_id)).then(function (detail) {
             // A scene that could not be read would drop out of the cycle: the scenes kept are left as they are.
             if (!detail) throw new Error("Scene " + scene.scene_id + " could not be read");
             var members = detail && detail.all_members ? detail.all_members.AdvSceneMember : [];

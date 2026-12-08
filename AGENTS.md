@@ -30,13 +30,13 @@
 
 # Release process
 
-- Before pushing a release tag, confirm that it matches `VERSION` and is newer
-  than every existing release. Run
-  `python3 tools/release_version.py tag-version <tag> --check-history` for the
-  current version scheme.
-- Verify that the pinned template's workflow accepts the tag format before
-  pushing. If the pinned version cannot build tags that match existing
-  installations, wait for a tagged template with that support.
+- Fetch tags with `git fetch --tags`, then use
+  `git tag --list 'v*' | python3 tools/package.py next-tag` to choose the next
+  numbered release tag. Add `--pre-release` for a release candidate. Verify the
+  chosen tag with `python3 tools/package.py tag-version <tag>` before pushing.
+- Use `make build` for local development. The template stamps today's date
+  followed by `99`. For a development build with a release revision, use a
+  numbered prerelease tag and let the template's CI stamp its numeric version.
 - Use a suffixed tag for a release candidate and verify the packaged driver on
   CORE5 before pushing a stable tag. Use a higher numeric version for stable.
   The stock release workflow publishes an unsuffixed tag as stable.

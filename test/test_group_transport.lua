@@ -142,5 +142,20 @@ run(false, function(h)
   T.eq("the group stays off", shown.level, 0)
   T.check("its displayed held white follows Navigator", math.abs(shown.kelvin - 4500) < 70)
   T.check("the off members retain their actual white", math.abs(h.device.state().color.kelvin - 3200) < 70)
+
+  h.proxy:send("SET_COLOR_TARGET", {
+    LIGHT_COLOR_TARGET_X = 0.25,
+    LIGHT_COLOR_TARGET_Y = 0.35,
+    LIGHT_COLOR_TARGET_MODE = 0,
+    RATE = 0,
+  })
+  h.clock.run(500)
+  local chromatic = require("group.group").snapshot()
+  T.eq("the held chromatic color has no Kelvin", chromatic.kelvin, nil)
+  T.check(
+    "the displayed xy follows the proxy",
+    math.abs(chromatic.x - 0.25) < 0.001 and math.abs(chromatic.y - 0.35) < 0.001
+  )
+  T.check("the off members still retain their white", math.abs(h.device.state().color.kelvin - 3200) < 70)
 end)
 T.finish()

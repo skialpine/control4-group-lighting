@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -23,6 +24,7 @@ from package import (  # noqa: E402
     check_size,
     check_sort_order,
     check_version,
+    next_tag,
     tag_version,
 )
 
@@ -252,33 +254,87 @@ class CheckLicenseTest(InTempDir):
 
 
 class TagVersionTest(InTempDir):
-    def test_a_date_tag_gives_its_date(self):
+    def test_a_numbered_tag_gives_its_number(self):
         self.assertEqual(
-            self._run(tag_version, "v20261101")[:2], (0, "DRIVER_VERSION=20261101\n")
+            self._run(tag_version, "v2026110102")[:2],
+            (0, "DRIVER_VERSION=2026110102\n"),
         )
 
-    def test_a_suffixed_tag_gives_its_date(self):
+    def test_a_suffixed_tag_gives_its_number(self):
         self.assertEqual(
-            self._run(tag_version, "v20260918-rc1")[:2],
-            (0, "DRIVER_VERSION=20260918\n"),
+            self._run(tag_version, "v2026091801-rc1")[:2],
+            (0, "DRIVER_VERSION=2026091801\n"),
         )
 
-    def test_a_tag_that_is_not_a_date_fails(self):
+    def test_a_tag_that_is_not_a_numbered_date_fails(self):
         for tag in (
-            "20261101",
-            "v2026110",
-            "v202611011",
-            "v20261301",
-            "v20261100",
-            "v20261132",
-            "v20261101-",
-            "v20261101rc1",
-            "release-v20261101",
+            "2026110102",
+            "v20261101",
+            "v20261101-rc1",
+            "v202611010",
+            "v20261101021",
+            "v2026130102",
+            "v2026110002",
+            "v2026113202",
+            "v2026110102-",
+            "v2026110102rc1",
+            "release-v2026110102",
         ):
             with self.subTest(tag=tag):
                 code, out, err = self._run(tag_version, tag)
                 self.assertEqual((code, out), (1, ""))
-                self.assertIn("is not vYYYYMMDD", err)
+                self.assertIn("is not vYYYYMMDDRR", err)
+
+
+class NextTagTest(InTempDir):
+    TODAY = date(2026, 12, 7)
+
+    def test_the_first_release_on_a_date_is_01(self):
+        tags = ["v2026120402", "v20261130", "not-a-tag"]
+        self.assertEqual(
+            self._run(next_tag, tags, self.TODAY)[:2], (0, "v2026120701\n")
+        )
+
+    def test_a_later_release_on_the_date_is_one_past_the_highest(self):
+        tags = ["v2026120701", "v2026120702-rc1", "v2026120402"]
+        self.assertEqual(
+            self._run(next_tag, tags, self.TODAY)[:2], (0, "v2026120703\n")
+        )
+
+    def test_a_tag_dated_after_today_is_passed(self):
+        tags = ["v2026120801"]
+        self.assertEqual(
+            self._run(next_tag, tags, self.TODAY)[:2], (0, "v2026120802\n")
+        )
+
+    def test_a_pre_release_takes_the_next_number_and_rc1(self):
+        tags = ["v2026120402"]
+        self.assertEqual(
+            self._run(next_tag, tags, self.TODAY, True)[:2], (0, "v2026120701-rc1\n")
+        )
+
+    def test_each_pre_release_takes_a_new_number_and_the_next_rc(self):
+        tags = ["v2026120402", "v2026120701-rc1", "v2026120702-rc2"]
+        self.assertEqual(
+            self._run(next_tag, tags, self.TODAY, True)[:2], (0, "v2026120703-rc3\n")
+        )
+
+    def test_the_final_takes_a_number_past_its_pre_releases(self):
+        tags = ["v2026120701-rc1", "v2026120702-rc2"]
+        self.assertEqual(
+            self._run(next_tag, tags, self.TODAY)[:2], (0, "v2026120703\n")
+        )
+
+    def test_a_final_starts_the_rc_count_again(self):
+        tags = ["v2026120701-rc1", "v2026120702"]
+        self.assertEqual(
+            self._run(next_tag, tags, self.TODAY, True)[:2], (0, "v2026120703-rc1\n")
+        )
+
+    def test_revision_99_is_left_to_ordinary_builds(self):
+        code, out, err = self._run(next_tag, ["v2026120798"], self.TODAY)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("revision 99", err)
 
 
 class CheckPdfsTest(InTempDir):
