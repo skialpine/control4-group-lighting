@@ -84,30 +84,6 @@ class GlobalsTest(unittest.TestCase):
             [],
         )
 
-    def test_separate_package_cannot_supply_missing_global(self):
-        problems = self._check(
-            {
-                "needs/driver.lua": "--#ifdef DRIVERCENTRAL\nrequire('helpers')\n--#endif\nReport()\n",
-                "needs/helpers.lua": "require 'report'\n",
-                "needs/report.lua": "function Report() return {} end\n",
-                "unrelated/driver.lua": "function Report() return {} end\n",
-            }
-        )
-        self.assertEqual(len(problems), 1)
-        self.assertIn("oss build reads the global `Report`", problems[0])
-        self.assertIn("(driver needs)", problems[0])
-
-    def test_required_module_can_supply_global_in_same_package(self):
-        self.assertEqual(
-            self._check(
-                {
-                    "d/driver.lua": "pcall(require, 'report')\nReport()\n",
-                    "d/report.lua": "function Report() return {} end\n",
-                }
-            ),
-            [],
-        )
-
     def test_a_name_read_only_inside_its_branch_passes(self):
         self.assertEqual(
             self._check(

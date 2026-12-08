@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: v0.10.8
+_commit: v0.10.9
 _src_path: gh:finitelabs/control4-driver-template
 distributions:
 - oss
@@ -8,6 +8,7 @@ extra_build_secrets: ''
 extra_required_checks: ''
 github_org: skialpine
 icon_style: shaped
+numbered_releases: true
 primary_color: '#109EFF'
 project_description: Control4 driver that groups lights from any manufacturer into
     a single light with brightness, color and color temperature control.

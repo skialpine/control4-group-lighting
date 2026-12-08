@@ -15,6 +15,7 @@ require("drivers-common-public.global.timer")
 local log = require("lib.logging")
 local Aggregate = require("group.aggregate")
 local Caps = require("lib.light.caps")
+local Color = require("lib.light.color")
 local Range = require("lib.light.range")
 
 local light -- attached by the driver after Light.new
@@ -1287,10 +1288,12 @@ end
 function Group.snapshot()
   local dims, color, cct = abilities()
   local lo, hi = kelvinRange()
-  local shown = vColor()
-  if displayed and displayed.color then
-    local c = displayed.color
-    shown = { x = c.x, y = c.y, mode = c.mode == "cct" and COLOR_MODE_CCT or COLOR_MODE_FULL, kelvin = c.kelvin }
+  local groupColor = vColor()
+  local shown = displayed and displayed.color
+  local shownColor = shown or groupColor
+  local kelvin = shownColor and shownColor.kelvin
+  if shown and shown.mode == "cct" and not kelvin then
+    kelvin = Color.kelvin(shown.x, shown.y)
   end
   local lights = {}
   for _, member in ipairs(members) do
@@ -1305,7 +1308,7 @@ function Group.snapshot()
       maxKelvin = member.maxKelvin,
       level = member.level,
       online = member.online,
-      inSync = Aggregate.memberInSync(member, vLevel(), shown),
+      inSync = Aggregate.memberInSync(member, vLevel(), groupColor),
       kelvin = member.color and member.color.kelvin and math.floor(member.color.kelvin + 0.5) or nil,
       x = member.color and member.color.x or nil,
       y = member.color and member.color.y or nil,
@@ -1319,9 +1322,9 @@ function Group.snapshot()
     on = status.on,
     inSync = status.inSync,
     level = seeded and vLevel() or nil,
-    kelvin = shown and shown.kelvin and math.floor(shown.kelvin + 0.5) or nil,
-    x = shown and not shown.kelvin and shown.x or nil,
-    y = shown and not shown.kelvin and shown.y or nil,
+    kelvin = kelvin and math.floor(kelvin + 0.5) or nil,
+    x = shownColor and not kelvin and shownColor.x or nil,
+    y = shownColor and not kelvin and shownColor.y or nil,
     dims = dims,
     color = color,
     cct = cct,

@@ -17,6 +17,8 @@ local ok, err = xpcall(function()
   T.section("Three isolated driver instances retain separate member lists and settings")
   for _, entry in ipairs({ { a, 25, 1111 }, { b, 50, 2222 }, { c, 75, 3333 } }) do
     entry[1].proxy:send("SET_CLICK_RATE_UP", { RATE = entry[3] })
+    entry[1].proxy:send("SET_HOLD_RATE_DOWN", { RATE = 4321 })
+    entry[1].proxy:send("SET_PRESET_LEVEL", { LEVEL = 75 })
     entry[1].proxy:send("SET_LEVEL", { LEVEL = entry[2] })
   end
   p.clock.run(3000)
@@ -32,6 +34,11 @@ local ok, err = xpcall(function()
   T.eq("group A's rate survived its fresh Lua state", a.light.settings:clickRate(true), 1111)
   T.eq("group B's rate survived its fresh Lua state", b.light.settings:clickRate(true), 2222)
   T.eq("group C's rate survived its fresh Lua state", c.light.settings:clickRate(true), 3333)
+  for _, group in ipairs({ a, b, c }) do
+    T.eq("the hold-down rate survives reload", group.light.settings:holdRate(false), 4321)
+    T.eq("the Default On preset survives reload", group.light.settings:presetLevel(), 75)
+  end
+  T.eq("the proxies show the same levels after reload", { a.proxy.level, b.proxy.level, c.proxy.level }, { 25, 50, 75 })
   T.eq("group A's selection survived", a.env.Properties["Lights"], "801,802")
   T.eq("group B's selection survived", b.env.Properties["Lights"], "803,804")
   T.eq("group C's selection survived", c.env.Properties["Lights"], "805,806")

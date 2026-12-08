@@ -10,8 +10,7 @@ compiles both (tools/globals.lua):
 - a global a built file reads that its source never reads as a global was a local
   the build lost, such as a `local function` inside `--#ifndef DRIVERCENTRAL`;
 - a global a build reads that the source sets but the build never does was
-  defined only in a branch the build left out. Definitions are compared within
-  each driver and its literal require dependencies.
+  defined only in a branch the build left out.
 
 A built file that does not compile fails too. Run after `tools/preprocess.py`, as
 `make check` does:
@@ -20,21 +19,13 @@ A built file that does not compile fails too. Run after `tools/preprocess.py`, a
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 from collections import defaultdict
-from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TREES = ("src", "drivers", "vendor")
-LUA_TOKEN = re.compile(
-    r"(?P<long>(?:--)?\[(?P<equals>=*)\[.*?\](?P=equals)\])"
-    r"|--[^\n]*|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\w+|\S",
-    re.DOTALL,
-)
-MODULE_NAME = re.compile(r"""(['"])([\w./-]+)\1""")
 
 
 def lua_files(base: Path) -> list[Path]:
@@ -87,83 +78,27 @@ def globals_of(files: list[Path]) -> tuple[dict, dict]:
     return found, errors
 
 
-@lru_cache(maxsize=None)
-def required_modules(file: Path) -> tuple[str, ...]:
-    """Find literal module names in require calls, including pcall(require, ...)."""
-    tokens = [
-        match[0]
-        for match in LUA_TOKEN.finditer(file.read_text(encoding="utf-8"))
-        if not match[0].startswith("--")
-    ]
-    modules = []
-    for i, token in enumerate(tokens):
-        if token != "require" or (i and tokens[i - 1] in (".", ":")):
-            continue
-        argument = i + 1
-        if argument < len(tokens) and tokens[argument] in ("(", ","):
-            argument += 1
-        if argument < len(tokens) and (
-            literal := MODULE_NAME.fullmatch(tokens[argument])
-        ):
-            modules.append(literal[2])
-    return tuple(modules)
-
-
-def package_files(entry: Path, base: Path) -> set[Path]:
-    """Resolve literal dependencies in the same directory order as gen-squishy.lua."""
-    paths = (base / "src", base / "vendor", entry.parent)
-    included: set[Path] = set()
-    pending = [entry]
-    while pending:
-        file = pending.pop()
-        if file in included:
-            continue
-        included.add(file)
-        for name in required_modules(file):
-            module = name.replace(".", "/")
-            resolved = next(
-                (
-                    directory / relative
-                    for directory in paths
-                    for relative in (f"{module}.lua", f"{module}/init.lua")
-                    if (directory / relative).is_file()
-                ),
-                None,
-            )
-            if resolved is not None:
-                pending.append(resolved)
-    return included
-
-
 def check(build_dirs: list[Path], root: Path = ROOT) -> list[str]:
     """Each global a build reads that its branches took away, as an error message."""
     problems = []
-    required_modules.cache_clear()
     for build_dir in build_dirs:
         built = lua_files(build_dir)
         pairs = {b: source_of(b, build_dir, root) for b in built}
-        packages = [
-            (entry, package_files(pairs[entry], root), package_files(entry, build_dir))
-            for entry in sorted((build_dir / "drivers").glob("*/driver.lua"))
-            if pairs.get(entry) is not None
-        ]
-        sources = {s for s in pairs.values() if s is not None}
-        for _, source_package, _ in packages:
-            sources.update(source_package)
-        found, errors = globals_of(built + sorted(sources))
+        sources = sorted({s for s in pairs.values() if s is not None})
+        found, errors = globals_of(built + sources)
+        set_in_source = set().union(*(found[s]["GSET"] for s in sources))
+        set_in_build = set().union(*(found[b]["GSET"] for b in built))
+        only_in_branches = set_in_source - set_in_build
         for b, s in pairs.items():
+            if s is None:
+                continue
+            where = s.relative_to(root)
             if b in errors:
-                where = (
-                    s.relative_to(root) if s is not None else b.relative_to(build_dir)
-                )
                 problems.append(
                     f'File "{where}": the {build_dir.name} build does not compile:'
                     f" {errors[b]}"
                 )
                 continue
-            if s is None:
-                continue
-            where = s.relative_to(root)
             reads = found[b]["GGET"]
             if s in errors:
                 lost = set()
@@ -175,24 +110,12 @@ def check(build_dirs: list[Path], root: Path = ROOT) -> list[str]:
                     " global, but the source declares it local. An #ifdef/#ifndef"
                     " branch this build leaves out holds the declaration."
                 )
-        for entry, source_package, built_package in packages:
-            source_sets = set().union(*(found[file]["GSET"] for file in source_package))
-            build_sets = set().union(*(found[file]["GSET"] for file in built_package))
-            only_in_branches = source_sets - build_sets
-            for file in sorted(built_package):
-                original = pairs.get(file)
-                if original is None or file in errors:
-                    continue
-                reads = found[file]["GGET"]
-                if original not in errors:
-                    reads = reads & found[original]["GGET"]
-                for name in sorted(reads & only_in_branches):
-                    problems.append(
-                        f'File "{original.relative_to(root)}": the {build_dir.name}'
-                        f" build reads the global `{name}`, which only an"
-                        f" #ifdef/#ifndef branch this build leaves out sets"
-                        f" (driver {entry.parent.name})."
-                    )
+            for name in sorted((reads & only_in_branches) - lost):
+                problems.append(
+                    f'File "{where}": the {build_dir.name} build reads the global'
+                    f" `{name}`, which only an #ifdef/#ifndef branch this build leaves"
+                    " out sets."
+                )
     return problems
 
 

@@ -3,8 +3,9 @@
 // "<!-- #embed ../../../../src/lib/ui/page.js -->", then any component it uses (variables.js, expressions.js) the same
 // way. Everything is on one object, Kit, so a page's own function of the same name never replaces the kit's.
 //   Kit.connectDriver(options)        pushes from the driver, by command, each one object; the live-link banner
-//   Kit.request(method, path, body)  authenticated controller JSON; rejects HTTP, network and decode errors
 //   Kit.sendCommand(command, params)  a command to the driver's UIR handlers
+//   Kit.getJson(path)                 an authenticated JSON read on this controller; rejects on failure
+//                                     or without a controller session. Reads have no demo answer.
 //   Kit.call(command, params, answer, ms)  a command, then its answer push: the push's object, or null in time
 //   Kit.follow(itemId)                another item on the same link: its pushes, commands and calls
 //   Kit.initTabs(onSwitch, options)   the page's tabs, the bar shown from two; Kit.setTabs(list, active) for a set
@@ -84,25 +85,30 @@ var Kit = (function () {
   }
   // #endif
 
-  // An authenticated controller request for a custom tab. Errors reject so a failed read cannot silently
-  // replace saved data with an empty result. Credentials stay in the header on this controller's origin.
-  function request(method, path, body) {
-    if (!apiHost || typeof path !== "string" || path.charAt(0) !== "/" || path.indexOf("//") === 0) {
-      return Promise.reject(new Error("A controller request needs a controller and a relative path"));
-    }
+  function api(method, path, body) {
     var opts = { method: method, headers: { Authorization: "Bearer " + apiToken, "Content-Type": "application/json" } };
-    if (body !== undefined) opts.body = JSON.stringify(body);
-    return fetch(apiOrigin() + path, opts).then(function (r) {
-      if (r.ok === false) throw new Error("Controller request failed: HTTP " + r.status);
-      return r.status === 204 ? null : r.json();
-    });
+    if (body) opts.body = JSON.stringify(body);
+    return fetch(apiOrigin() + path, opts)
+      .then(function (r) {
+        return r.json();
+      })
+      .catch(function (e) {
+        console.error("API error:", method, path, e);
+        return null;
+      });
   }
 
-  function api(method, path, body) {
-    return request(method, path, body).catch(function (e) {
-      console.error("API error:", method, path, e);
-      return null;
-    });
+  async function getJson(path) {
+    if (!apiHost || !apiToken || typeof path !== "string" || path.charAt(0) !== "/" || path.startsWith("//")) {
+      throw new Error("A controller read needs a session and a relative path");
+    }
+    var origin = new URL(apiOrigin());
+    var url = new URL(path, origin);
+    if (url.origin !== origin.origin) throw new Error("The request must stay on this controller");
+
+    var response = await fetch(url.href, { headers: { Authorization: "Bearer " + apiToken }, redirect: "error" });
+    if (!response.ok) throw new Error("Controller request failed: HTTP " + response.status);
+    return response.json();
   }
 
   // UTF-8, since btoa takes only Latin-1, broken by a newline every 76 characters: the broker's cost grows with the
@@ -664,7 +670,7 @@ var Kit = (function () {
     str: str,
     esc: esc,
     ago: ago,
-    request: request,
+    getJson: getJson,
     sendCommand: sendCommand,
     call: call,
     follow: follow,

@@ -261,11 +261,9 @@ run(true, function(h)
   group.configure({ commandDelay = 100 })
   h.proxy:send("SET_BRIGHTNESS_TARGET", { LIGHT_BRIGHTNESS_TARGET = 80, RATE = 4000 })
   local count = #h.commands
-  local old = h.light
   OnDriverDestroyed()
+  ExecuteCommand("LIGHT_GROUP_STATE", { MEMBER_ID = 801, ONLINE = "true", ON = "true", LEVEL = 17 })
   h.clock.run(10000)
   T.eq("no queued wire operation survives the unload", #h.commands, count)
-  T.eq("the old engine discards late reports", #old.waiting, 0)
-  T.eq("the old engine is stopped", old.started, nil)
 end)
 T.finish()

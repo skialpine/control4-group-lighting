@@ -617,6 +617,7 @@ function LightProxy:_syncSettings()
       for _, button in ipairs(Buttons.ALL) do
         local on, off = self.settings:buttonColors(button)
         local told = self.buttons[button]
+        -- The proxy already holds the setup colors. Previously notified links may still show the old ones.
         if on ~= told.on or off ~= told.off then
           self:_tellLinkColors(button)
         end
@@ -731,32 +732,13 @@ function LightProxy:shown()
     kelvin = Color.kelvin(color.x, color.y)
     kelvin = kelvin and math.floor(kelvin + 0.5) or nil
   end
-  local level = self.level.target or self.level.level
-  local displayed = self.color.target or color
-  local shown = { kelvin = kelvin, minOn = lo, maxOn = hi, level = level }
-  if level ~= nil then
-    shown.on = level > 0
-  end
-  if displayed then
-    shown.color = { x = displayed.x, y = displayed.y, mode = displayed.mode, kelvin = displayed.kelvin }
-  end
+  local shown = { kelvin = kelvin, minOn = lo, maxOn = hi, color = self.color.target or color }
   if not self.shownDue and Caps.same(self.shownTold, shown) then
     return nil
   end
   self.shownDue = false
-  self.shownTold = shown
-  -- A device page may keep or edit its copy without changing the next comparison.
-  local copy = {}
-  for key, value in pairs(shown) do
-    copy[key] = value
-  end
-  if shown.color then
-    copy.color = {}
-    for key, value in pairs(shown.color) do
-      copy.color[key] = value
-    end
-  end
-  return copy
+  self.shownTold = TableDeepCopy(shown)
+  return TableDeepCopy(self.shownTold)
 end
 
 --- A read the proxy, or a keypad over a Button Link, asks.
@@ -778,7 +760,10 @@ function LightProxy:answer(strCommand, _tParams, _view, idBinding)
     local asking = self:_button(idBinding)
     if asking ~= nil then
       -- A keypad button bound to a Button Link asks over that link, and is answered on it.
-      self:_tellLinkColors(asking)
+      local on, off = self.settings:buttonColors(asking)
+      if on or off then
+        SendToProxy(idBinding, "BUTTON_COLORS", { ON_COLOR = on, OFF_COLOR = off }, "NOTIFY")
+      end
       SendToProxy(idBinding, "MATCH_LED_STATE", { STATE = self:_ledsHeld() }, "NOTIFY", true)
       return
     end

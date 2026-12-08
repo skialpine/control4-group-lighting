@@ -109,6 +109,7 @@ Types.API = 2
 --- @field colorWhileOff LightColorWhileOff|nil Default "send". "hold": the device drops a color sent while off or
 ---   with an off, so such a color is told, not sent, and the next on carries it.
 --- @field levelSteps integer|nil The device's brightness steps from off to full. Default 255.
+--- @field extras boolean|nil Default: the profile's. false hides Extras for a device that has none to show.
 --- @field fade LightFade|nil Default: a "device" fade with every default, or an "own" fade of 0/0/0 under a
 ---   surface without fades, where any other fade is dropped with an error.
 --- @field feedback LightFeedback|nil Default: every default.
@@ -156,10 +157,8 @@ Types.API = 2
 
 --- What the proxy shows that a device page may mirror.
 --- @class LightShown
---- @field on boolean|nil The displayed target's power; nil until a level is known.
---- @field level integer|nil The displayed C4 level, its target during a ramp; nil until known.
---- @field color LightColor|nil The displayed color, its target during a fade; nil until known. A fresh copy.
---- @field kelvin integer|nil The Kelvin the proxy shows; nil in full color or without CCT.
+--- @field kelvin integer|nil Kelvin of the held color; nil without a held white or CCT support.
+--- @field color LightColor|nil A copy of the fade target or held color; nil when neither is known.
 --- @field minOn integer Min On Level, 1-100.
 --- @field maxOn integer Max On Level, 1-100.
 
@@ -212,8 +211,9 @@ Types.API = 2
 --   Once, at the driver chunk's top level. Raises on a profile.api other than Types.API, a profile field
 --   driver.xml holds, a profile that fails its checks, or an adapter without send, refresh and show.
 --   driver.xml declares every light capability itself. The library reads them from its proxy with
---   C4:GetCapabilityById the first time it needs them, from OnDriverInit on, and holds them to its checks: an
---   error is logged, and capabilities that leave no light to run leave it taking nothing.
+--   C4:GetCapabilityById, or C4:GetCapability on a Director without it, the first time it needs them, from
+--   OnDriverLateInit on, and holds them to its checks: an error is logged, and capabilities that leave no light
+--   to run leave it taking nothing.
 --
 -- values:restoreValues()
 --   From OnDriverInit, as for any driver with variables: the library writes the Connected variable, and only
@@ -223,14 +223,6 @@ Types.API = 2
 --   From OnDriverLateInit. Reads the proxy (GET_SETUP, 1001/1110, 1200/1210), tells offline until the
 --   device's first report, and asks refresh() once. Reports given before it are taken then, in order. The
 --   capabilities are told at each connection's first report whatever 6661 lists.
---
--- light:diagnostics()
---   A detached local snapshot of the modeled state, ramp targets and time left, pending feedback deadlines,
---   and queued report count. Reading or editing the snapshot has no effect on the engine. It sends nothing.
---
--- light:stop()
---   From OnDriverDestroyed: end the run and discard queued and later reports without sending proxy or device
---   commands. A new start() can resume it. The adapter still cancels its own transport work and listeners.
 --
 -- light:declare(device)
 --   Each connection, before its first report, and on any change. The same facts do nothing. Capabilities

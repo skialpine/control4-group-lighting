@@ -209,9 +209,10 @@ gen-squishy: ## Auto-generate squishy files from .c4zproj
 .PHONY: update-xml update-xml-version update-xml-modified
 update-xml: update-xml-version update-xml-modified ## Stamp version + modified in driver.xml
 
-# build.yml passes the tag's date on a tag build: the updater compares this with
+# build.yml passes the tag's version on a tag build: the updater compares this with
 # the release tag, and the runner's own date is UTC.
-DRIVER_VERSION ?= $(shell date +'%Y%m%d')
+# Releases are numbered, so an ordinary build sorts after every release on its date.
+DRIVER_VERSION ?= $(shell date +'%Y%m%d99')
 
 update-xml-version: $(VENV_STAMP)
 	@for build in $(DISTRIBUTIONS); do \
@@ -305,7 +306,7 @@ zip: $(VENV_STAMP) ## Zip the c4z/ and docs/ subfolders per distribution
 
 # ─── Verify ───────────────────────────────────────────────────────────────────
 # What CI checks once `make build` has run. The version is checked only when
-# DRIVER_VERSION is given, as CI gives the tag's date on a tag build
+# DRIVER_VERSION is given, as CI gives the tag's number on a tag build
 # (tools/package.py tag-version): today's date can turn over between two runs.
 
 VERIFY_VERSION := $(if $(filter environment command,$(origin DRIVER_VERSION)),verify-version)

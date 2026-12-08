@@ -17,20 +17,23 @@ with `copier update`.
 
 - `Makefile`: build, format, docs, package, and clean targets
 - `.github/workflows/build.yml`: CI build and packaging
-- `.github/workflows/release.yml`: tagged GitHub releases. The updater offers a
-  release only when its tag's date is later than the installed driver's version,
-  so give each release a later date than the last. A suffixed tag such as
-  `v20260918-rc1` publishes as a pre-release, which only drivers on the
-  Prerelease update channel pick up. Title the pull request that dates the
-  changelog `release: vYYYYMMDD` (case and the colon don't matter):
-  `.github/workflows/label-release-pr.yml` then labels it `skip-release-notes`,
-  which `.github/release.yml` leaves out of the generated release notes. It
-  labels a template update the same way: a title like
-  `chore: copier update to template vX.Y.Z`, or any pull request opened with a
-  change to `_commit` in `.copier-answers.yml`. So keep a template update in a
-  pull request of its own, or the changes riding along with it drop out of the
-  notes too; if one does ride along, remove the label and it stays off. Adding
-  that label by hand leaves any other pull request out of the notes too
+- `.github/workflows/release.yml`: tagged GitHub releases. A release tag is
+  `vYYYYMMDDRR`, the date and a two-digit revision (copier's
+  `numbered_releases`), and the updater offers a release only when that number
+  is higher than the installed driver's version, so number each release above
+  the last; `make next-tag` prints the next one, and `make next-tag PRE=1` the
+  next pre-release. An ordinary build stamps `YYYYMMDD99`, after every release
+  on its date. A suffixed tag such as `v2026091801-rc1` publishes as a
+  pre-release, which only drivers on the Prerelease update channel pick up.
+  Title the pull request that dates the changelog `release: vYYYYMMDDRR` (case
+  and the colon don't matter): `.github/workflows/label-release-pr.yml` then
+  labels it `skip-release-notes`, which `.github/release.yml` leaves out of the
+  generated release notes. It labels a template update the same way: a title
+  like `chore: copier update to template vX.Y.Z`, or any pull request opened
+  with a change to `_commit` in `.copier-answers.yml`. So keep a template update
+  in a pull request of its own, or the changes riding along with it drop out of
+  the notes too; if one does ride along, remove the label and it stays off.
+  Adding that label by hand leaves any other pull request out of the notes too
 
 **Common libraries (`src/lib/`):**
 
@@ -72,8 +75,6 @@ with `copier update`.
 - `deferred.lua`: promises/deferred implementation
 - `drivers-common-public/`: Control4's official shared libraries
 - `xml/`: XML parser (xml2lua)
-- `cloud-client-byte.lua`: DriverCentral cloud licensing, which this repo's
-  OSS-only build leaves out
 - `version.lua`: semver comparison (used by github-updater)
 
 **Tools (`tools/`):**
@@ -215,9 +216,9 @@ on a clean tree until something has populated `build/`.
 1. **Package**: run driverpackager to create .c4z files
 1. **Zip**: bundle the c4z and docs folders per distribution
 
-The driver.xml step stamps today's date as the version unless `DRIVER_VERSION`
-is set. On a tag build CI sets it to the tag's date, so the tag must be
-`vYYYYMMDD` or `vYYYYMMDD-suffix` or the build fails.
+The driver.xml step stamps today's date followed by `99` as the version unless
+`DRIVER_VERSION` is set. On a tag build CI sets it to the tag's number, so the
+tag must be `vYYYYMMDDRR` or `vYYYYMMDDRR-suffix` or the build fails.
 
 A repo with no driver yet (no `drivers/*/driver.xml`) builds and verifies
 nothing, and CI uploads nothing, so a new repo's first pull request goes green.
@@ -238,7 +239,7 @@ formatter changes.
 
 After the build CI runs `make verify`, which runs the same locally: every
 distribution made a PDF (`verify-pdfs`), every `.c4z` is at `DRIVER_VERSION`
-when one is given (`verify-version`; CI gives the tag's date on a tag build),
+when one is given (`verify-version`; CI gives the tag's version on a tag build),
 and the tree is clean (`verify-clean`).
 
 ### Distributions
@@ -644,8 +645,8 @@ function UIR._SET_MODE(tParams)
 end
 ```
 
-A page restyles nothing the kit styles: `test/test_ui_pages.lua` fails one that
-does, so a better look goes into the kit for every tab.
+A page restyles nothing the kit styles: `test/test_ui.lua` fails one that does,
+so a better look goes into the kit for every tab.
 
 The build splices the files in, so each `.c4z` ships one self-contained page;
 open the built page in `build/<distribution>/drivers/<name>/www/html/` to see

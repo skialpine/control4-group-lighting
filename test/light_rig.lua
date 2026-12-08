@@ -46,9 +46,6 @@ Rig.VERSION = 1
 ---   and return the device.
 --- @field setup string|nil GET_SETUP's answer, as P.setupFile("setup-607.xml"). Default none.
 --- @field settleMs integer|nil How long the light takes to settle after a command, less 5 s. Default 12000.
---- @field reload fun(h: LightRigHarness): LightRigDevice|nil Optional in-place update probe. Keep the proxy,
----   physical device, properties and persisted storage; unload the old Lua instance and load the driver afresh.
----   Return a replacement device facade if needed. Absent: no in-place update case is run.
 --- @field rest fun(h: LightRigHarness)|nil Sends the proxy command after which the adapter returns a
 ---   LightRest; nil when it never does.
 
