@@ -142,6 +142,7 @@ run(false, function(h)
   )
   h.clock.run(2500)
   local before = group.snapshot().kelvin
+  T.eq("the group reached the starting white", before, 3200)
   h.proxy:mark()
   h.device.set({ color = { kelvin = 3230 } })
   h.clock.run(2500)
