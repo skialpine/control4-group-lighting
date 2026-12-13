@@ -179,7 +179,7 @@ local function vColor()
   local color = vstate.color
   return color
       and {
-        mode = color.mode == "cct" and COLOR_MODE_CCT or COLOR_MODE_FULL,
+        mode = Color.toProxyMode(color.mode),
         x = color.x,
         y = color.y,
         kelvin = color.kelvin,
@@ -499,9 +499,8 @@ local function pushState(kind, colorConfirmed)
   end
 end
 
-local function setVColor(color)
-  vstate.color =
-    { mode = color.mode == COLOR_MODE_CCT and "cct" or "xy", x = color.x, y = color.y, kelvin = color.kelvin }
+local function asLightColor(color)
+  return { mode = Color.fromProxyMode(color.mode), x = color.x, y = color.y, kelvin = color.kelvin }
 end
 
 --- @class GroupStatus
@@ -645,10 +644,19 @@ evaluate = function(force)
     elseif shown and shown.mode == COLOR_MODE_CCT and not cct then
       shown = nil
     end
-    if shown and not Aggregate.sameColor(shown, vColor()) then
-      log:debug("The lights' color differs from the group's")
-      setVColor(shown)
-      changed = true
+    if shown then
+      local tracked = asLightColor(shown)
+      local same
+      if tracked.mode == "cct" then
+        same = Color.alike(tracked, vstate.color)
+      else
+        same = Aggregate.sameColor(shown, vColor())
+      end
+      if not same then
+        log:debug("The lights' color differs from the group's")
+        vstate.color = tracked
+        changed = true
+      end
     end
   end
   if changed then
@@ -767,14 +775,15 @@ local function colorParams(member, color)
   if color.mode == "cct" and color.kelvin then
     local groupMin, groupMax = kelvinRange()
     if member.supportsCCT then
-      local kelvin =
-        Aggregate.mapKelvin(color.kelvin, groupMin, groupMax, member.minKelvin, member.maxKelvin, settings.scaled)
+      local kelvin = math.floor(
+        Aggregate.mapKelvin(color.kelvin, groupMin, groupMax, member.minKelvin, member.maxKelvin, settings.scaled) + 0.5
+      )
       member.sentKelvin = nil
-      -- What the light answers with is its own white for the group's, and reads back as the group's.
-      member.sentWhite = { asked = color.kelvin, sent = math.floor(kelvin + 0.5) }
+      -- Translate the member's white back to the group's when the ranges changed the command.
+      member.sentWhite = kelvin ~= color.kelvin and { asked = color.kelvin, sent = kelvin } or nil
       -- A white goes as its temperature: on OS 4.3 a light's proxy did nothing with one sent as xy.
       params = {
-        LIGHT_COLOR_TARGET_COLOR_CORRELATED_TEMPERATURE = math.floor(kelvin + 0.5),
+        LIGHT_COLOR_TARGET_COLOR_CORRELATED_TEMPERATURE = kelvin,
         LIGHT_COLOR_TARGET_MODE = COLOR_MODE_CCT,
       }
     elseif member.supportsColor and settings.emulate then
@@ -857,7 +866,7 @@ local function sendCombined(member, level, color, rate)
       params.X, params.Y = C4:ColorCCTtoXY(params.KELVIN)
     end
     params.X, params.Y = tostring(params.X), tostring(params.Y)
-    params.MODE = mapped.LIGHT_COLOR_TARGET_MODE == COLOR_MODE_CCT and "cct" or "xy"
+    params.MODE = Color.fromProxyMode(mapped.LIGHT_COLOR_TARGET_MODE)
     if params.KELVIN then
       params.KELVIN = tostring(params.KELVIN)
     end
@@ -1166,8 +1175,7 @@ function Group.follow(source)
     transitionMs = 0,
   }
   if colorDiffers then
-    cmd.color =
-      { mode = shown.mode == COLOR_MODE_CCT and "cct" or "xy", x = shown.x, y = shown.y, kelvin = shown.kelvin }
+    cmd.color = asLightColor(shown)
   end
   send(cmd, source)
   followed = source

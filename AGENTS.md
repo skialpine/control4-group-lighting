@@ -30,10 +30,9 @@
 
 # Release process
 
-- Fetch tags with `git fetch --tags`, then use
-  `git tag --list 'v*' | python3 tools/package.py next-tag` to choose the next
-  numbered release tag. Add `--pre-release` for a release candidate. Verify the
-  chosen tag with `python3 tools/package.py tag-version <tag>` before pushing.
+- Use `make next-tag` to fetch tags and choose the next numbered release tag.
+  Use `make next-tag PRE=1` for a release candidate. Verify the chosen tag with
+  `python3 tools/package.py tag-version <tag>` before pushing.
 - Use `make build` for local development. The template stamps today's date
   followed by `99`. For a development build with a release revision, use a
   numbered prerelease tag and let the template's CI stamp its numeric version.

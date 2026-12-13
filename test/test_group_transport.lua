@@ -131,6 +131,26 @@ run(true, function(h)
   T.eq("spacing does not reapply the member's logical scale", generic, 0)
 end)
 
+T.section("A small change in member color temperature reaches the group display")
+run(false, function(h)
+  local group = require("group.group")
+  h.device.set({ on = true, color = { kelvin = 3100 } })
+  h.clock.run(2500)
+  h.proxy:send(
+    "SET_COLOR_TARGET",
+    { LIGHT_COLOR_TARGET_COLOR_CORRELATED_TEMPERATURE = 3200, LIGHT_COLOR_TARGET_MODE = 1, RATE = 0 }
+  )
+  h.clock.run(2500)
+  local before = group.snapshot().kelvin
+  T.eq("the group reached the starting white", before, 3200)
+  h.proxy:mark()
+  h.device.set({ color = { kelvin = 3230 } })
+  h.clock.run(2500)
+  local after = group.snapshot().kelvin
+  T.check("the display follows the new white", after > before and math.abs(after - 3230) < 15, after)
+  T.check("the proxy receives a color change", h.proxy:last("LIGHT_COLOR_CHANGED") ~= nil)
+end)
+
 T.section("The Settings tab follows a color held while the group is off")
 run(false, function(h)
   h.proxy:send(

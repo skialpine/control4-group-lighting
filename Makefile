@@ -369,6 +369,11 @@ test: ## Run the Lua test suite (test/test_*.lua), the tools' tests (tools/test_
 	@set -- test/*.test.mjs; \
 	if [ -e "$$1" ]; then echo "==> node --test $$*"; node --test "$$@" || exit 1; fi
 
+.PHONY: next-tag
+next-tag: ## Print the next release tag, past every tag on GitHub (PRE=1 for the next -rcN)
+	@git fetch --tags --quiet || { echo "Error: couldn't fetch the tags from GitHub" >&2; exit 1; }
+	@git tag --list 'v*' | python3 tools/package.py next-tag $(if $(PRE),--pre-release)
+
 # ─── Icons ────────────────────────────────────────────────────────────────────
 
 # Control4's icon artboard to export, from the icon_style answer: shaped or square.

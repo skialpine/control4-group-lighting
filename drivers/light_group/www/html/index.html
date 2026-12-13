@@ -533,7 +533,7 @@ var handlers = {
 };
 
 Kit.initTabs();
-Kit.initPropertiesCard(byId("settings-properties"));
+Kit.initPropertiesCard(byId("settings-properties"), { readouts: true });
 var demoProperties = [
   { name: "Driver Status", group: "Driver Settings", readonly: true, value: "Online" },
   { name: "Driver Version", group: "Driver Settings", readonly: true, value: "2026120302" },
