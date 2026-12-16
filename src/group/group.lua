@@ -1136,9 +1136,7 @@ end
 --- Changes the group's settings.
 --- @param changes GroupSettings Only the settings named change.
 function Group.configure(changes)
-  for key, value in pairs(changes) do
-    settings[key] = value
-  end
+  settings = TableMerge(settings, changes)
   -- A false here would be read as "not named".
   if changes.clearTracked then
     settings.trackedId = nil
