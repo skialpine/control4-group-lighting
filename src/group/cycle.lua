@@ -431,9 +431,7 @@ end
 
 --- @param changes table Only the settings named change.
 function Cycle.configure(changes)
-  for key, value in pairs(changes) do
-    settings[key] = value
-  end
+  settings = TableMerge(settings, changes)
 end
 
 --- @return integer|nil agentId The Advanced Lighting agent the Settings tab found.
