@@ -272,10 +272,24 @@ end
 function Group.device()
   local dims, color, cct = abilities()
   local lo, hi = kelvinRange()
+  local gamuts = {}
+  for _, member in ipairs(members) do
+    if member.online ~= false then
+      local minK, maxK = member.minKelvin, member.maxKelvin
+      local range
+      if member.supportsCCT and minK and maxK and minK > 0 and minK <= maxK and maxK < math.huge then
+        range = { minK = minK, maxK = maxK }
+      end
+      if member.supportsColor or range then
+        gamuts[#gamuts + 1] = { color = member.supportsColor == true, cct = range }
+      end
+    end
+  end
   return {
     dims = dims,
     color = color,
     cct = cct and { minK = lo, maxK = hi } or nil,
+    members = gamuts,
     colorWhileOff = "hold",
     levelSteps = 100,
     fade = { kind = "device", curve = "linear", preOn = false, retimes = false, maxMs = Caps.RATE_LIMIT },

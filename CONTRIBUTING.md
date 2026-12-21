@@ -39,13 +39,17 @@ with `copier update`.
 
 - `bindings.lua`: binding management
 - `companions.lua`: gives each of a hub driver's bindings a companion driver,
-  one at a time: the one it had, a spare, or a new one, named and shown only in
-  its room
+  one at a time: the one it had, a spare, or a new one, named, shown in its own
+  room and given this driver's update settings; records the devices set up, so
+  each is set up once (see
+  [Adding Companion Drivers](#adding-companion-drivers))
 - `conditionals.lua`: conditional/programming UI management; gives each one a
   `sort_order`
 - `driver-filenames.lua`: every `.c4z` the repo builds, written in by the build
 - `drivercentral.lua`: the DriverCentral edition's license gate, which this
   repo's OSS-only build leaves out
+- `embedded.lua`: installs the drivers a host embeds in its package, from a list
+  the build writes from the `embedded_drivers` answer
 - `events.lua`: event firing and management
 - `http.lua`: HTTP client wrapper
 - `logging.lua`: structured logging with configurable levels, the Log Level
@@ -93,6 +97,9 @@ with `copier update`.
 - `package.py`: packaging helpers (driver.xml stamping, zip bundling)
 - `deps.py`: build preflight, checks the `.venv` against `requirements.txt`
 - `gen-squishy.lua`: auto-generates squishy files from driver.c4zproj
+- `check-loads.lua`: `make package` fails a driver whose squished Lua requires a
+  module it doesn't bundle, which would fail on the controller at load or at
+  start-up
 - `github-markdown.css`: vendored stylesheet for the rendered docs
 - `github-setup`: checks the GitHub repo against the standard settings and
   prints the drift; `--apply` fixes it
@@ -132,6 +139,10 @@ with `copier update`.
 `README.md` is in neither list: it is **generated**. `make build` rewrites it
 from the driver's `www/documentation/index.md`, so edit the source doc, not the
 README.
+
+Start every `CHANGELOG.md` bullet with its section's word, as in "Added ...",
+"Changed X to do Y", "Fixed ..." and "Removed ...". Write it as one plain
+past-tense sentence about what an installer sets up, uses or sees change.
 
 Driver docs can use GitHub's alerts: a quote whose first line is `[!NOTE]`,
 `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]`. The README, the HTML doc
@@ -234,6 +245,18 @@ Each distribution's outputs are grouped by type under `dist/<distribution>/`:
 per-driver Lua). `<repo>.zip` sits alongside them and contains `c4z/` and
 `docs/` only: `source/` is the driver's unencrypted Lua, which an encrypted
 driver must not ship.
+
+A document beside the drivers' own, such as a homeowner guide, goes in
+`documentation/<name>.md` and is listed in `Makefile.local`, with its title:
+
+```make
+EXTRA_DOCS := homeowner-guide
+EXTRA_DOC_TITLE_homeowner-guide := Example Homeowner Guide
+```
+
+`make docs` builds it after the preprocessor, so `#ifdef DRIVERCENTRAL` works in
+it, into `docs/Example Homeowner Guide.pdf` in each distribution. The zip and
+the release carry it with the drivers' PDFs. It ships in no `.c4z`.
 
 Step 1 rewrites tracked files in place. Formatting covers `tools/*.py`, all Lua
 under `drivers/`, `src/`, `test/`, `tools/` and `vendor/`, and every Markdown
@@ -386,10 +409,11 @@ Promote either one into the template only once a second driver needs it.
 
 ### Library restores
 
-A library that keeps saved state names, in its `RESTORE` field, the restore a
-driver owes it and the init that restore belongs in. `lib.values` and
-`lib.bindings` want `restoreValues()` and `restoreBindings()` in `OnDriverInit`,
-and `lib.events` wants `restoreEvents()` in `OnDriverLateInit`.
+A library a driver owes a call at start names, in its `RESTORE` field, that call
+and the init it belongs in. `lib.values` and `lib.bindings` want
+`restoreValues()` and `restoreBindings()` in `OnDriverInit`, `lib.events` wants
+`restoreEvents()` in `OnDriverLateInit`, and `lib.companions` and `lib.embedded`
+want `begin(known)` and `install()` there too.
 
 `test/test_driver_restores.lua` holds every driver to them. For each
 `drivers/*/driver.lua`, `test/driver_restores_probe.lua` loads the OSS build in
@@ -397,6 +421,63 @@ a fresh process and runs `OnDriverInit`, then `OnDriverLateInit`. A driver fails
 when its code loads one of these libraries and doesn't call its restore in that
 init. A driver that loads none owes none. A new library that keeps saved state
 declares its own `RESTORE`, and the test covers it with no list to update.
+
+## Adding Companion Drivers
+
+A hub driver gives each device it finds a companion driver with
+`lib.companions`. Each need names the binding, the companion's driver file and
+consumer binding, its class and name, and a `key`: a string naming the device or
+part it is for, the same at every start and different for each need.
+
+- `companions:setupNew(needs)` is what the driver runs by itself, once a device
+  list is complete. It sets up only the needs whose key isn't recorded yet, so a
+  device gets a companion once. A companion the integrator deletes is not added
+  again by itself.
+- `companions:setup(needs)` is the driver's action: every need gets a companion,
+  and a binding that has one is left alone.
+- Each need whose binding a run keeps or binds is recorded, by either. One that
+  failed, whose file is missing, or that `wanted` turned down, is not, so the
+  next `setupNew` tries it again. A companion whose add answered after setup
+  gave up on it is recorded by the next run, which finds it kept.
+- Neither runs while another setup does: the second is rejected.
+
+Every driver that loads `lib.companions` calls `companions:begin(known)` at
+every start, from `OnDriverLateInit`, before any other call to it. The library
+restores test fails a driver that never calls it, and `setupNew` is rejected
+until it has run. Only the first call does anything, and only it starts the
+record: until then nothing is recorded. It records `known`, the keys of the
+devices the item already has, read from what persists, such as its bindings or a
+record the driver kept itself, never from the network. An item updated from a
+version with no record has its devices set up already, by hand or not at all,
+and so an update adds nothing. A new item has no devices yet and records none. A
+reboot, a restored project or a file replaced in Composer finds the record kept,
+so none of them adds anything either.
+
+```lua
+function OnDriverLateInit()
+  companions:begin(knownDeviceKeys())
+end
+```
+
+- `companions:markDone(keys)` records devices with no need, such as one whose
+  companion another driver has.
+- `companions:forget(keys)` lets `setupNew` set devices up again, as when a
+  device's connection goes and comes back. A device forgotten while a setup runs
+  stays forgotten when it ends, as with `forgetAll` and `reset`.
+- `companions:forgetAll()`, for another device in the same item, forgets every
+  device but not the companions, so one left bound to nothing is bound again.
+- `companions.roomNamed(name)` gives the room a device's name names, as "Master
+  Bathroom" for "Master Bathroom Floor", by whole words, for a need's `room`. It
+  answers nil when no room's name is in it, and the need goes in the driver's
+  own room.
+- `companions:markGone(gone, suffix)` renames the companion on each binding
+  whose device is gone, with `suffix` added, so the integrator can find it and
+  delete it, and takes the suffix off one whose device is back.
+- `companions:reset()`, for Reset Driver, which deletes the bindings, forgets
+  both and ends a setup under way, which resolves with `stopped`. A setup can
+  start straight after, and runs again for every device. A companion whose add
+  was under way at the reset stays in the project bound to nothing, for a later
+  setup's spares or the integrator to delete.
 
 ## Writing a Light Driver
 
@@ -497,7 +578,9 @@ In any Lua file, `-- #driver-filenames` emits one `"<name>.c4z",` line per
 driver the build packages, variants included, `<name>` being the `<Driver name>`
 its `driver.c4zproj` gives in that build, so a list of the repo's drivers never
 goes stale. `lib/driver-filenames.lua` holds the repo's list that way, for the
-GitHub updater and `lib/update-settings.lua`.
+GitHub updater and `lib/update-settings.lua`. `-- #embedded-drivers` emits one
+`["<host>.c4z"] = { "<driver>.c4z", ... },` line per host in the
+`embedded_drivers` answer, under the same names, for `lib/embedded.lua`.
 
 `readme_driver_slug` may name a generated variant, e.g. `<driver>_<suffix>`.
 `make build` takes the README and its images from the build output, where only

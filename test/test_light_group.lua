@@ -505,6 +505,10 @@ ShimSetDevices(devices)
 group.setMembers({ { id = 801, name = "Narrow" }, { id = 802, name = "Wide" } })
 group.configure({ scaled = true })
 settle()
+T.eq("the light library receives each member's own white range", light.device.members, {
+  { color = false, cct = { minK = 2700, maxK = 5000 } },
+  { color = false, cct = { minK = 2000, maxK = 6500 } },
+})
 clear()
 command(5001, "SET_COLOR_TARGET", {
   LIGHT_COLOR_TARGET_COLOR_CORRELATED_TEMPERATURE = 4250,

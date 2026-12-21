@@ -68,6 +68,8 @@ Control4 OS 4.3.
   chosen light, or not at all
 - The Light V2 proxy's own settings: Brightness On Mode and presets, click and
   hold rates, Color On Mode including Dim-To-Warm, and status LED colors
+- With Dim-To-Warm enabled, dimming preserves a color set outside Control4 until
+  the group turns on again.
 - Advanced Lighting Scenes, including ramping and flashing scenes
 - A scene cycle: step through the scenes that use the group's lights from one
   keypad button
