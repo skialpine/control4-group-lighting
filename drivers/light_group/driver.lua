@@ -242,7 +242,7 @@ cycle.onChange(function(current, atEnd)
   values:update("CURRENT_CYCLE_SCENE_ID", current.id or -1, "NUMBER")
   values:update("CURRENT_CYCLE_POSITION", current.position, "NUMBER")
   -- The button's LED is lit while the cycle is on a scene.
-  SendToProxy(CYCLE_BINDING, "MATCH_LED_STATE", { STATE = current.position > 0 and not current.off }, "NOTIFY")
+  SendToProxy(CYCLE_BINDING, "MATCH_LED_STATE", { STATE = current.position > 0 and not current.off }, "COMMAND", true)
   if gInitialized and changed then
     C4:FireEventByID(EVENT.CYCLE_CHANGED)
   end
@@ -282,7 +282,7 @@ RFP[CYCLE_BINDING] = function(_, strCommand)
     CancelTimer("CycleHold")
   elseif strCommand == "REQUEST_BUTTON_COLORS" then
     local current = cycle.current()
-    SendToProxy(CYCLE_BINDING, "MATCH_LED_STATE", { STATE = current.position > 0 and not current.off }, "NOTIFY")
+    SendToProxy(CYCLE_BINDING, "MATCH_LED_STATE", { STATE = current.position > 0 and not current.off }, "COMMAND", true)
   end
 end
 
