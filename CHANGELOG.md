@@ -18,6 +18,89 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 - Removed
 -->
 
+## v2026122202-rc3 - 2026-12-22
+
+### Fixed
+
+- Fixed the LED of a keypad button linked to **Scene Cycle Button Link**, which
+  Control4 keypads never lit while the cycle was on a scene.
+- Fixed the LEDs of keypad buttons linked to On, Toggle and Off, which did not
+  follow the group on and off.
+- Fixed the cycle button's LED and the current scene variables, which kept
+  showing a scene after a setting or an edit of the group's lights took it out
+  of the cycle.
+- Fixed Dim-To-Warm staying at one white after a driver update or restart when
+  **Color Temperature Mapping** was Scaled and a light's white range was
+  narrower than the group's.
+
+### Changed
+
+- Changed the scene-changed event to also fire when a setting or an edit of the
+  group's lights changes the current scene.
+- Changed the shared driver template to v0.10.28.
+
+## v2026122001-rc1 - 2026-12-20
+
+### Fixed
+
+- Fixed dimming under Dim-To-Warm, which replaced a color set outside Control4.
+  The color now stays until the group turns on again.
+- Fixed holding a button during a fade, so the group dims on from where it is
+  and stops where the button is released.
+
+### Changed
+
+- Changed the shared driver template to v0.10.26.
+
+## v2026121502 - 2026-12-15
+
+### Fixed
+
+- Fixed log messages that contain a percent sign.
+
+### Changed
+
+- Changed the shared driver template to v0.10.17.
+
+## v2026121304 - 2026-12-13
+
+### Fixed
+
+- Fixed the white temperature shown when a light rounds the one it was sent, so
+  the group keeps showing the one requested.
+
+### Changed
+
+- Changed the shared driver template to v0.10.14.
+
+## v2026121302 - 2026-12-13
+
+### Fixed
+
+- Fixed small white temperature changes from the group's lights, which the group
+  did not show.
+
+### Changed
+
+- Changed the Composer Settings tab to show read-only values as text.
+- Changed the shared driver template to v0.10.13.
+
+## v2026120703 - 2026-12-07
+
+### Fixed
+
+- Fixed a failed driver update so it leaves the installed driver file in place.
+- Fixed linked keypad buttons not taking new LED colors when the group's
+  configured colors changed.
+
+### Changed
+
+- Changed the shared driver template to v0.10.9.
+
+### Removed
+
+- Removed the light engine's diagnostic state from **Display Control Log**.
+
 ## v2026120701 - 2026-12-07
 
 ### Changed
