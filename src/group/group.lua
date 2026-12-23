@@ -13,6 +13,7 @@ require("drivers-common-public.global.lib")
 require("drivers-common-public.global.timer")
 
 local log = require("lib.logging")
+local persist = require("lib.persist")
 local Aggregate = require("group.aggregate")
 local Caps = require("lib.light.caps")
 local Color = require("lib.light.color")
@@ -43,6 +44,8 @@ local FEEDBACK_DEBOUNCE_MS = 250
 --- Retain late native reports for this long after an Off should have settled.
 local OFF_FEEDBACK_WINDOW_MS = 3000
 local CONTROL_LOG_SIZE = 50
+--- Each member's sentWhite, by its id as text.
+local SENT_WHITES_KEY = "sent_whites"
 
 --- @class GroupSettings
 local settings = {
@@ -69,7 +72,8 @@ local settings = {
 --- @field maxKelvin number|nil
 --- @field sentKelvin number|nil The white last sent as a color to a light without color temperature.
 --- @field sentWhite { asked: number, sent: number }|nil The group's white last sent, and what this light was sent
----   for it on its own range.
+---   for it on its own range. Kept across a driver load: without it the light's own white reads as a change made
+---   outside the group, which ends Dim-To-Warm.
 --- @field deviceColor table|nil The reported color before mapping it back onto the group's range.
 --- @field colorBusyUntil number|nil When the last dispatched color transition and its feedback have settled.
 --- @field groupJoined boolean|nil A protocol join was sent for this connection.
@@ -784,6 +788,19 @@ local function enqueue(member, command, params)
   end
 end
 
+--- @param member Member
+--- @param white { asked: number, sent: number }|nil
+local function keepSentWhite(member, white)
+  local was = member.sentWhite
+  if (was and was.asked) == (white and white.asked) and (was and was.sent) == (white and white.sent) then
+    return
+  end
+  member.sentWhite = white
+  local whites = TableDeepCopy(persist:get(SENT_WHITES_KEY, {}))
+  whites[tostring(member.id)] = white
+  persist:set(SENT_WHITES_KEY, next(whites) and whites or nil)
+end
+
 local function colorParams(member, color)
   local params
   if color.mode == "cct" and color.kelvin then
@@ -794,7 +811,7 @@ local function colorParams(member, color)
       )
       member.sentKelvin = nil
       -- Translate the member's white back to the group's when the ranges changed the command.
-      member.sentWhite = kelvin ~= color.kelvin and { asked = color.kelvin, sent = kelvin } or nil
+      keepSentWhite(member, kelvin ~= color.kelvin and { asked = color.kelvin, sent = kelvin } or nil)
       -- A white goes as its temperature: on OS 4.3 a light's proxy did nothing with one sent as xy.
       params = {
         LIGHT_COLOR_TARGET_COLOR_CORRELATED_TEMPERATURE = kelvin,
@@ -803,12 +820,12 @@ local function colorParams(member, color)
     elseif member.supportsColor and settings.emulate then
       local x, y = C4:ColorCCTtoXY(color.kelvin)
       member.sentKelvin = color.kelvin
-      member.sentWhite = nil
+      keepSentWhite(member, nil)
       params = { LIGHT_COLOR_TARGET_X = x, LIGHT_COLOR_TARGET_Y = y, LIGHT_COLOR_TARGET_MODE = COLOR_MODE_FULL }
     end
   elseif member.supportsColor then
     member.sentKelvin = nil
-    member.sentWhite = nil
+    keepSentWhite(member, nil)
     params = {
       LIGHT_COLOR_TARGET_X = color.x,
       LIGHT_COLOR_TARGET_Y = color.y,
@@ -1072,6 +1089,7 @@ function Group.setMembers(devices)
       member.name = device.name
     else
       member = { id = device.id, name = device.name }
+      member.sentWhite = persist:get(SENT_WHITES_KEY, {})[tostring(device.id)]
       watch(member)
     end
     readCapabilities(member)
@@ -1081,6 +1099,7 @@ function Group.setMembers(devices)
     now[#now + 1] = member
   end
   for _, member in pairs(kept) do
+    keepSentWhite(member, nil)
     leave(member)
     unwatch(member)
   end

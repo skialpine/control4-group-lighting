@@ -237,12 +237,19 @@ cycle.onActivate(function(step)
   SendToDevice(agent, "ACTIVATE_SCENE", { SCENE_ID = step.id })
 end)
 
+--- The cycle's button is lit while the cycle is on a scene.
+--- @param current { position: integer, off: boolean }
+local function tellCycleLed(current)
+  SendToProxy(CYCLE_BINDING, "MATCH_LED_STATE", { STATE = current.position > 0 and not current.off }, "COMMAND", true)
+end
+
 cycle.onChange(function(current, atEnd)
-  local changed = values:update("CURRENT_CYCLE_SCENE", current.name, "STRING")
+  -- The variable's first value on a new item, no scene, is no change.
+  local changed = current.name ~= (Variables.CURRENT_CYCLE_SCENE or "")
+  values:update("CURRENT_CYCLE_SCENE", current.name, "STRING")
   values:update("CURRENT_CYCLE_SCENE_ID", current.id or -1, "NUMBER")
   values:update("CURRENT_CYCLE_POSITION", current.position, "NUMBER")
-  -- The button's LED is lit while the cycle is on a scene.
-  SendToProxy(CYCLE_BINDING, "MATCH_LED_STATE", { STATE = current.position > 0 and not current.off }, "NOTIFY")
+  tellCycleLed(current)
   if gInitialized and changed then
     C4:FireEventByID(EVENT.CYCLE_CHANGED)
   end
@@ -281,8 +288,7 @@ RFP[CYCLE_BINDING] = function(_, strCommand)
   elseif strCommand == "DO_RELEASE" then
     CancelTimer("CycleHold")
   elseif strCommand == "REQUEST_BUTTON_COLORS" then
-    local current = cycle.current()
-    SendToProxy(CYCLE_BINDING, "MATCH_LED_STATE", { STATE = current.position > 0 and not current.off }, "NOTIFY")
+    tellCycleLed(cycle.current())
   end
 end
 
@@ -349,6 +355,7 @@ local function readLights()
     mine[device.id] = true
   end
   cycle.setLights(mine)
+  cycle.refresh()
   -- A failure here would otherwise leave the group silently empty.
   local set, problem = xpcall(function()
     group.setMembers(devices)
@@ -585,34 +592,43 @@ function OPC.Keep_Lights_In_Sync(propertyValue)
   group.configure({ keepSync = propertyValue == "On" })
 end
 
+--- A setting of the scene cycle: it can take the step the cycle is at out of it, or put it back.
+--- @param changes table
+local function configureCycle(changes)
+  cycle.configure(changes)
+  if gInitialized then
+    cycle.refresh()
+  end
+end
+
 function OPC.Scenes_In_Cycle(propertyValue)
   log:trace("OPC.Scenes_In_Cycle('%s')", propertyValue)
-  cycle.configure({ any = propertyValue ~= "Only These Lights" })
+  configureCycle({ any = propertyValue ~= "Only These Lights" })
 end
 
 function OPC.Skip_Toggle_Scenes(propertyValue)
   log:trace("OPC.Skip_Toggle_Scenes('%s')", propertyValue)
-  cycle.configure({ skipToggle = propertyValue ~= "No" })
+  configureCycle({ skipToggle = propertyValue ~= "No" })
 end
 
 function OPC.Track_Current_Scene(propertyValue)
   log:trace("OPC.Track_Current_Scene('%s')", propertyValue)
-  cycle.configure({ track = propertyValue ~= "Off" })
+  configureCycle({ track = propertyValue ~= "Off" })
 end
 
 function OPC.Cycle_Off_Step(propertyValue)
   log:trace("OPC.Cycle_Off_Step('%s')", propertyValue)
-  cycle.configure({ offStep = propertyValue == "On" })
+  configureCycle({ offStep = propertyValue == "On" })
 end
 
 function OPC.Cycle_Mode(propertyValue)
   log:trace("OPC.Cycle_Mode('%s')", propertyValue)
-  cycle.configure({ backAndForth = propertyValue == "Back And Forth" })
+  configureCycle({ backAndForth = propertyValue == "Back And Forth" })
 end
 
 function OPC.Cycle_Restart_After_s(propertyValue)
   log:trace("OPC.Cycle_Restart_After_s('%s')", propertyValue)
-  cycle.configure({ restartAfter = tointeger(propertyValue) or 0 })
+  configureCycle({ restartAfter = tointeger(propertyValue) or 0 })
 end
 
 function OPC.Cycle_Hold_Action(propertyValue)

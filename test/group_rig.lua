@@ -5,10 +5,18 @@ local F = require("c4_fixtures")
 local Light = require("lib.light")
 local P = require("light_proxy_fake")
 
-local CAPS = "<DynamicCapabilities><dimmer>True</dimmer><supports_color>True</supports_color>"
-  .. "<supports_color_correlated_temperature>True</supports_color_correlated_temperature>"
-  .. "<color_correlated_temperature_min>2000</color_correlated_temperature_min>"
-  .. "<color_correlated_temperature_max>6500</color_correlated_temperature_max></DynamicCapabilities>"
+--- @param minK integer
+--- @param maxK integer
+local function capsXml(minK, maxK)
+  return "<DynamicCapabilities><dimmer>True</dimmer><supports_color>True</supports_color>"
+    .. "<supports_color_correlated_temperature>True</supports_color_correlated_temperature>"
+    .. "<color_correlated_temperature_min>"
+    .. minK
+    .. "</color_correlated_temperature_min>"
+    .. "<color_correlated_temperature_max>"
+    .. maxK
+    .. "</color_correlated_temperature_max></DynamicCapabilities>"
+end
 local M = {}
 
 local function still(value)
@@ -24,6 +32,8 @@ end
 
 function M.rig(native, options)
   options = options or {}
+  -- The members' own white range.
+  local minK, maxK = options.minK or 2000, options.maxK or 6500
   local rig = {
     name = native and "Combined member transport" or "Universal Light V2 transport",
     folder = "light_group",
@@ -56,7 +66,7 @@ function M.rig(native, options)
           ["1000"] = { value = level > 0 and "1" or "0" },
           ["1001"] = { value = tostring(level * 100) },
           ["1200"] = { value = x .. "," .. y .. "," .. (mode == "cct" and "1" or "0") },
-          ["6661"] = { value = CAPS },
+          ["6661"] = { value = capsXml(minK, maxK) },
         },
       }
       if options.unknown then
@@ -103,8 +113,8 @@ function M.rig(native, options)
           KELVIN = member.online and s.color.kelvin and tostring(s.color.kelvin) or nil,
           DIMS = "true",
           HAS_COLOR = "true",
-          CCT_MIN = "2000",
-          CCT_MAX = "6500",
+          CCT_MIN = tostring(minK),
+          CCT_MAX = tostring(maxK),
         })
       end
     end
