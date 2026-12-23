@@ -6,8 +6,19 @@ local T = require("testlib")
 local run = require("group_test").run
 
 local CYCLE_BINDING = 303
+local CYCLE_CHANGED, CYCLE_END = 5, 6
 
-run(false, function()
+local cycleEvents = 0
+local fire = C4.FireEventByID
+function C4:FireEventByID(id, ...)
+  if id == CYCLE_CHANGED or id == CYCLE_END then
+    cycleEvents = cycleEvents + 1
+  end
+  return fire(self, id, ...)
+end
+
+run(false, function(h)
+  T.eq("a new item's first load fires no cycle event", cycleEvents, 0)
   local cycle = require("group.cycle")
   local told = {}
   local prior = C4.SendToProxy
@@ -45,6 +56,35 @@ run(false, function()
   cycle.next()
   T.eq("on the Off step: unlit", last(), { false, "COMMAND" })
   T.eq("and unlit when asked", ask(), { false, "COMMAND" })
+
+  T.section("A setting or an edit of the lights that takes the current scene away unlights it")
+  cycle.setScenes({
+    { id = 6, name = "Shared", members = { 802, 999 }, targets = {} },
+  }, 421)
+  cycle.next()
+  T.eq("on the scene: lit", last(), { true, "COMMAND" })
+  local function set(name, value)
+    Properties[name] = value
+    OnPropertyChanged(name)
+  end
+  set("Scenes In Cycle", "Only These Lights")
+  T.eq("the setting leaves it out: unlit", last(), { false, "COMMAND" })
+  T.eq("and the variable names no scene", Variables.CURRENT_CYCLE_SCENE, "")
+  set("Scenes In Cycle", "Any Of These Lights")
+  T.eq("back in: lit", last(), { true, "COMMAND" })
+  T.eq("and the variable names it", Variables.CURRENT_CYCLE_SCENE, "Shared")
+  set("Lights", "801")
+  T.eq("its light leaves the group: unlit", last(), { false, "COMMAND" })
+  set("Lights", "801,802")
+  T.eq("and returns: lit", last(), { true, "COMMAND" })
+
+  T.section("The LED is told again after a driver reload, which is no change of scene")
+  cycleEvents = 0
+  h.reload()
+  T.eq("lit", last(), { true, "COMMAND" })
+  T.eq("no cycle event fires", cycleEvents, 0)
+  require("group.cycle").restart()
+  T.eq("a real change fires one", cycleEvents, 1)
 
   C4.SendToProxy = prior
 end)

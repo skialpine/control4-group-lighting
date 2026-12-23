@@ -434,6 +434,11 @@ function Cycle.configure(changes)
   settings = TableMerge(settings, changes)
 end
 
+--- Tells again where the cycle is, after its lights or settings changed: the step it was at may be gone, or back.
+function Cycle.refresh()
+  onChange(Cycle.current(), false)
+end
+
 --- @return integer|nil agentId The Advanced Lighting agent the Settings tab found.
 function Cycle.agentId()
   return stored().agentId
