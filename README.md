@@ -439,6 +439,13 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 - Removed
 -->
 
+## v2026122301 - 2026-12-23
+
+### Changed
+
+- Changed the fixes in v2026122001-rc1 and v2026122202-rc3, listed below, from
+  pre-release to stable. The driver code is the same as in v2026122202-rc3.
+
 ## v2026122202-rc3 - 2026-12-22
 
 ### Fixed
