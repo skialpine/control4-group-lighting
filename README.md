@@ -19,7 +19,8 @@ without building Advanced Lighting Scenes for every level.
 The driver is open source under the GNU AGPL v3. It is not affiliated with or
 endorsed by Control4, Snap One, or the maker of any other light group driver.
 
-If Light Group helps you, you can support the project.
+Light Group is free and open source. If it saves you time, a coffee is much
+appreciated and helps support the work. Thank you!
 
 [![Buy me a coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=Jeff.Heller&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/jeff.heller)
 
